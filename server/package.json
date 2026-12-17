@@ -1,0 +1,20 @@
+{
+  "name": "porchlight-server",
+  "version": "0.1.0",
+  "description": "Porchlight Cloudflare Worker + Hub Durable Object",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.12.1",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.175.0"
+  },
+  "private": true
+}
