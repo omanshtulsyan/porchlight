@@ -10,3 +10,7 @@ export const LOGIN_IP_LIMIT = 30;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const SIGNUP_LIMIT = 5;
 export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+
+export const FRIEND_CAP = 200;
+export const FRIEND_REQUEST_LIMIT = 50;
+export const FRIEND_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000;

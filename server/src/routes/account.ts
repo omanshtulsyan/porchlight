@@ -187,7 +187,15 @@ export async function deleteAccount(hub: Hub, req: Request): Promise<Response> {
   const body = await readJson<{ passwordHash?: unknown }>(req);
   await requirePassword(hub, user, body.passwordHash);
   const revoked = hub.store.revokeSessions(user.id);
+  // Everyone whose graph mentions the user: friends, request partners, people with a block.
+  const former = new Set([
+    ...hub.graph.peopleOf(user.id),
+    ...hub.store.requestPartnerIds(user.id),
+    ...hub.store.blockPeerIds(user.id),
+  ]);
   hub.store.deleteUser(user.id);
+  hub.graph.invalidate();
   hub.closeSessions(revoked);
+  hub.notifyGraphChanged([...former]);
   return json({ ok: true });
 }
