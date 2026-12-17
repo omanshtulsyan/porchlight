@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use crate::protocol::{Graph, ServerSettings, User, Visibility};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -123,7 +123,7 @@ impl Api {
     }
 
     pub async fn logout(&self) -> Result<(), ApiError> {
-        self.post_empty("/logout").await
+        self.post_empty::<IgnoredAny>("/logout").await.map(|_| ())
     }
 
     /// The signed-in user. There is no dedicated endpoint; `GET /graph` carries `me`.
@@ -171,7 +171,7 @@ impl Api {
     }
 
     pub async fn delete_account(&self, password_hash: &str) -> Result<(), ApiError> {
-        self.delete("/me", Some(json!({ "passwordHash": password_hash }))).await
+        self.delete::<IgnoredAny>("/me", Some(json!({ "passwordHash": password_hash }))).await.map(|_| ())
     }
 
     pub async fn graph(&self) -> Result<Graph, ApiError> {
@@ -183,28 +183,34 @@ impl Api {
     }
 
     pub async fn accept_request(&self, id: &str) -> Result<(), ApiError> {
-        self.post_empty(&format!("/friends/requests/{id}/accept")).await
+        self.post_empty::<IgnoredAny>(&format!("/friends/requests/{id}/accept")).await.map(|_| ())
     }
 
     pub async fn decline_request(&self, id: &str) -> Result<(), ApiError> {
-        self.post_empty(&format!("/friends/requests/{id}/decline")).await
+        self.post_empty::<IgnoredAny>(&format!("/friends/requests/{id}/decline")).await.map(|_| ())
     }
 
     pub async fn remove_friend(&self, user_id: &str) -> Result<(), ApiError> {
-        self.delete(&format!("/friends/{user_id}"), None).await
+        self.delete::<IgnoredAny>(&format!("/friends/{user_id}"), None).await.map(|_| ())
     }
 
     pub async fn block(&self, user_id: &str) -> Result<(), ApiError> {
-        self.post("/blocks", json!({ "userId": user_id })).await
+        self.post::<IgnoredAny>("/blocks", json!({ "userId": user_id })).await.map(|_| ())
     }
 
     pub async fn unblock(&self, user_id: &str) -> Result<(), ApiError> {
-        self.delete(&format!("/blocks/{user_id}"), None).await
+        self.delete::<IgnoredAny>(&format!("/blocks/{user_id}"), None).await.map(|_| ())
     }
 
     pub async fn set_visibility(&self, user_id: &str, level: Visibility) -> Result<(), ApiError> {
-        self.call(reqwest::Method::PUT, &format!("/visibility/{user_id}"), Some(json!({ "level": level })), None)
-            .await
+        self.call::<IgnoredAny>(
+            reqwest::Method::PUT,
+            &format!("/visibility/{user_id}"),
+            Some(json!({ "level": level })),
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `patch` may hold `invisible`, `defaultVisibility` and `displayName`.
@@ -212,10 +218,12 @@ impl Api {
         #[derive(Deserialize)]
         struct Raw {
             settings: ServerSettings,
-            user: User,
+            /// The server names the signed-in user `me`.
+            #[serde(alias = "user")]
+            me: User,
         }
         let raw: Raw = self.call(reqwest::Method::PUT, "/settings", Some(patch), None).await?;
-        Ok((raw.settings, raw.user))
+        Ok((raw.settings, raw.me))
     }
 }
 #[cfg(test)]
@@ -231,6 +239,79 @@ mod tests {
     #[test]
     fn parse_error_falls_back_for_non_json() {
         assert!(matches!(parse_error(502, "<html>"), ApiError::Http { status: 502, ref code, .. } if code == "http_502"));
+    }
+}
+
+#[cfg(test)]
+mod decode {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// One-shot HTTP server answering any request with `200` and `body`.
+    async fn serve(body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    // Read until the header block ends; request bodies here are tiny and sent with it.
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        base
+    }
+
+    const OK: &str = r#"{"ok":true}"#;
+    const USER: &str = r#"{"id":"01JFQ3Z5K8X9N2M4P6R7S8T9V0","username":"rahul","displayName":"Rahul"}"#;
+
+    #[tokio::test]
+    async fn unit_endpoints_accept_the_ok_body() {
+        let api = Api::new(&serve(OK).await, Some("t".into()));
+        api.logout().await.unwrap();
+        api.delete_account("h").await.unwrap();
+        api.decline_request("r1").await.unwrap();
+        api.remove_friend("u1").await.unwrap();
+        api.block("u1").await.unwrap();
+        api.unblock("u1").await.unwrap();
+        api.set_visibility("u1", Visibility::Hidden).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn accept_request_accepts_the_friend_body() {
+        let body: &'static str = Box::leak(format!(r#"{{"friend":{USER}}}"#).into_boxed_str());
+        Api::new(&serve(body).await, Some("t".into())).accept_request("r1").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unit_endpoints_accept_an_empty_body() {
+        Api::new(&serve("").await, Some("t".into())).logout().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn update_settings_reads_me() {
+        let body: &'static str = Box::leak(
+            format!(r#"{{"settings":{{"invisible":true,"defaultVisibility":"hidden"}},"me":{USER}}}"#).into_boxed_str(),
+        );
+        let (settings, me) =
+            Api::new(&serve(body).await, Some("t".into())).update_settings(json!({ "invisible": true })).await.unwrap();
+        assert_eq!(me.username, "rahul");
+        assert!(settings.invisible);
     }
 }
 
@@ -262,5 +343,15 @@ mod live {
         let (ga, gb) = (a_api.graph().await.unwrap(), b_api.graph().await.unwrap());
         assert!(ga.friends.iter().any(|u| u.username == b_name));
         assert!(gb.friends.iter().any(|u| u.username == a_name));
+
+        // The remaining success bodies, as the real server sends them.
+        let (settings, me) = a_api.update_settings(json!({ "invisible": true })).await.unwrap();
+        assert!(settings.invisible);
+        assert_eq!(me.username, a_name);
+        a_api.set_visibility(&gb.me.id, Visibility::Status).await.unwrap();
+        b_api.remove_friend(&ga.me.id).await.unwrap();
+        a_api.block(&gb.me.id).await.unwrap();
+        a_api.unblock(&gb.me.id).await.unwrap();
+        a_api.logout().await.unwrap();
     }
 }

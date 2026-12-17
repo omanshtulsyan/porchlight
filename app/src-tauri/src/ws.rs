@@ -233,6 +233,8 @@ async fn session(
 mod tests {
     use super::*;
     use crate::protocol::DeviceState;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use tokio::net::TcpListener;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -249,11 +251,23 @@ mod tests {
     /// Accepts connections on 127.0.0.1:0, yielding (socket, Authorization header).
     /// With `reject_401` every upgrade is refused instead.
     async fn mock(reject_401: bool) -> (String, UnboundedReceiver<(Server, Option<String>)>) {
+        let (url, rx, _) = mock_counting(reject_401).await;
+        (url, rx)
+    }
+
+    /// Like `mock`, also returning a count of raw TCP accepts (counted before the
+    /// handshake, so refused upgrades are included).
+    async fn mock_counting(
+        reject_401: bool,
+    ) -> (String, UnboundedReceiver<(Server, Option<String>)>, Arc<AtomicUsize>) {
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let counter = accepts.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
         let (tx, rx) = unbounded_channel();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     let mut auth = None;
@@ -272,7 +286,7 @@ mod tests {
                 });
             }
         });
-        (url, rx)
+        (url, rx, accepts)
     }
 
     async fn next_text(ws: &mut Server) -> String {
@@ -364,10 +378,14 @@ mod tests {
 
     #[tokio::test]
     async fn unauthorized_upgrade_stops_for_good() {
-        let (url, mut conns) = mock(true).await;
+        let (url, _conns, accepts) = mock_counting(true).await;
         let (cmd, mut ev) = spawn_session(url, "bad".into(), CFG);
         assert!(matches!(event(&mut ev).await, WsEvent::AuthFailed));
-        assert!(timeout(Duration::from_millis(1500), conns.recv()).await.is_err());
+        // The task has ended: the event channel closes, and no second attempt is made
+        // (backoff for attempt 0 is at least 0.8 s, well inside this window).
+        assert!(timeout(Duration::from_millis(1500), ev.recv()).await.expect("event channel still open").is_none());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(accepts.load(Ordering::SeqCst), 1, "client retried after a 401");
         drop(cmd);
     }
 
