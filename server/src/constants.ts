@@ -14,3 +14,7 @@ export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 export const FRIEND_CAP = 200;
 export const FRIEND_REQUEST_LIMIT = 50;
 export const FRIEND_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const GRACE_MS = 60_000;
+export const STALE_MS = 200_000;
+export const SWEEP_MS = 60_000;

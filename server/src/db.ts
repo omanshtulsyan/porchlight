@@ -396,6 +396,34 @@ export class Store {
     this.sql.exec("UPDATE users SET display_name = ? WHERE id = ?", name, userId);
   }
 
+  /** Schedules the user's offline broadcast. An earlier pending row for the same disconnect is kept. */
+  addPendingOffline(userId: string, deadline: number, disconnectedAt: number) {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO pending_offline (user_id, deadline, disconnected_at) VALUES (?, ?, ?)",
+      userId,
+      deadline,
+      disconnectedAt,
+    );
+  }
+
+  /** Pending offline rows whose grace period is over. */
+  duePendingOffline(now: number): { user_id: string; disconnected_at: number }[] {
+    return this.sql
+      .exec("SELECT user_id, disconnected_at FROM pending_offline WHERE deadline <= ? ORDER BY deadline", now)
+      .toArray() as { user_id: string; disconnected_at: number }[];
+  }
+
+  /** The earliest pending offline deadline, or null. */
+  nextPendingDeadline(): number | null {
+    const row = this.sql.exec("SELECT MIN(deadline) AS d FROM pending_offline").one();
+    return (row.d as number | null) ?? null;
+  }
+
+  /** Written once when the user goes offline. */
+  setLastSeen(userId: string, at: number) {
+    this.sql.exec("UPDATE users SET last_seen = ? WHERE id = ?", at, userId);
+  }
+
   /** The user reconnected, so any scheduled offline no longer applies. */
   clearPendingOffline(userId: string) {
     this.sql.exec("DELETE FROM pending_offline WHERE user_id = ?", userId);

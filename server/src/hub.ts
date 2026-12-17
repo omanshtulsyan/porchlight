@@ -9,6 +9,9 @@ import {
   SIGNUP_WINDOW_MS,
   FRIEND_REQUEST_LIMIT,
   FRIEND_REQUEST_WINDOW_MS,
+  GRACE_MS,
+  STALE_MS,
+  SWEEP_MS,
 } from "./constants";
 import { migrate, Store, type UserRow } from "./db";
 import { ViewerGraph } from "./graph";
@@ -31,6 +34,7 @@ export interface Attachment {
 
 const CLOSE_UPGRADE_REQUIRED = 4000;
 const CLOSE_SESSION_REVOKED = 4001;
+const CLOSE_STALE = 4002;
 
 function send(ws: WebSocket, msg: ServerMsg): void {
   try {
@@ -61,7 +65,38 @@ export class Hub extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage.sql);
+      this.restore();
     });
+  }
+
+  /**
+   * Rebuilds what lives only in memory after a wake-up. Presence itself is read
+   * from the socket attachments on demand, so this drops the caches and makes
+   * sure an alarm is set for the live sockets and the pending offline rows.
+   */
+  restore(): void {
+    this.graph.invalidate();
+    this.scheduleAlarm();
+  }
+
+  /** Clears every in-memory cache and map, as a hibernation would. For tests. */
+  dropMemory(): void {
+    this.graph.invalidate();
+    this.loginUserLimiter = new RateLimiter(LOGIN_USER_LIMIT, LOGIN_WINDOW_MS);
+    this.loginIpLimiter = new RateLimiter(LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+    this.signupLimiter = new RateLimiter(SIGNUP_LIMIT, SIGNUP_WINDOW_MS);
+    this.friendRequestLimiter = new RateLimiter(FRIEND_REQUEST_LIMIT, FRIEND_REQUEST_WINDOW_MS);
+  }
+
+  /** Sets the alarm to the earlier of the next sweep (if sockets exist) and the next offline deadline; none if neither. */
+  private scheduleAlarm(): void {
+    let at: number | null = this.store.nextPendingDeadline();
+    if (this.ctx.getWebSockets().length > 0) {
+      const sweep = this.now() + SWEEP_MS;
+      at = at === null ? sweep : Math.min(at, sweep);
+    }
+    if (at === null) void this.ctx.storage.deleteAlarm();
+    else void this.ctx.storage.setAlarm(at);
   }
 
   now(): number {
@@ -107,9 +142,11 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** The owner's presence merged over all their connected devices, from the socket attachments. */
-  mergedOf(userId: string): Merged | null {
+  mergedOf(userId: string, include?: WebSocket, exclude?: WebSocket): Merged | null {
     const latest = new Map<string, Attachment>();
-    for (const ws of this.ctx.getWebSockets(userId)) {
+    const sockets = this.ctx.getWebSockets(userId).filter((ws) => ws !== include && ws !== exclude);
+    if (include) sockets.push(include);
+    for (const ws of sockets) {
       const att = ws.deserializeAttachment() as Attachment | null;
       if (!att?.presence) continue;
       // The same device on two sockets (a reconnect that outran the old close) counts once.
@@ -157,10 +194,9 @@ export class Hub extends DurableObject<Env> {
    * whose redacted view differs. Invisible, hidden and status-only viewers
    * therefore get nothing for changes they may not see.
    */
-  private fanOut(ownerId: string, before: Merged | null): void {
+  private fanOut(ownerId: string, before: Merged | null, after: Merged | null = this.mergedOf(ownerId)): void {
     const owner = this.store.userById(ownerId);
     if (!owner) return;
-    const after = this.mergedOf(ownerId);
     for (const viewerId of this.graph.peopleOf(ownerId)) {
       const sockets = this.helloSockets(viewerId);
       if (sockets.length === 0) continue;
@@ -216,9 +252,84 @@ export class Hub extends DurableObject<Env> {
         this.fanOut(att.userId, before);
         return;
       }
-      case "bye":
-        return; // Task 5
+      case "bye": {
+        att.clean = true;
+        ws.serializeAttachment(att);
+        try {
+          ws.close(1000, "bye");
+        } catch {
+          // already closing
+        }
+        this.connectionGone(ws, att, now, true);
+        return;
+      }
     }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    this.onSocketEnded(ws, code);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    this.onSocketEnded(ws);
+  }
+
+  private onSocketEnded(ws: WebSocket, code?: number): void {
+    const att = ws.deserializeAttachment() as Attachment | null;
+    if (code !== undefined) {
+      try {
+        ws.close(code >= 1000 && code !== 1005 && code !== 1006 && code !== 1015 ? code : 1000, "closed");
+      } catch {
+        // already closed
+      }
+    }
+    if (!att || att.clean) return; // a clean bye was handled when it arrived
+    this.connectionGone(ws, att, this.now(), false);
+  }
+
+  /**
+   * This socket is gone. If the user has no other device left: after a clean bye
+   * they go offline now; otherwise a pending_offline row starts the grace period.
+   */
+  private connectionGone(ws: WebSocket, att: Attachment, now: number, clean: boolean): void {
+    if (!att.presence) return; // never said hello, so nothing was shown
+    const before = this.mergedOf(att.userId, ws);
+    const after = this.mergedOf(att.userId, undefined, ws);
+    if (after !== null) {
+      this.fanOut(att.userId, before, after);
+      return;
+    }
+    if (clean) {
+      this.store.clearPendingOffline(att.userId);
+      this.store.setLastSeen(att.userId, now);
+      this.fanOut(att.userId, before, null);
+    } else {
+      this.store.addPendingOffline(att.userId, now + GRACE_MS, now);
+    }
+    this.scheduleAlarm();
+  }
+
+  async alarm(): Promise<void> {
+    const now = this.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att) continue;
+      const auto = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+      if (now - Math.max(att.lastMsgAt, auto) <= STALE_MS) continue;
+      try {
+        ws.close(CLOSE_STALE, "stale");
+      } catch {
+        // already closing
+      }
+      if (!att.clean) this.connectionGone(ws, att, now, false);
+    }
+    for (const row of this.store.duePendingOffline(now)) {
+      this.store.clearPendingOffline(row.user_id);
+      if (this.mergedOf(row.user_id) !== null) continue; // reconnected after all
+      this.store.setLastSeen(row.user_id, row.disconnected_at);
+      this.broadcastPresence(row.user_id);
+    }
+    this.scheduleAlarm();
   }
 
   private upgrade(req: Request, user: UserRow, tokenHash: string): Response {
@@ -237,6 +348,7 @@ export class Hub extends DurableObject<Env> {
       clean: false,
     };
     server.serializeAttachment(att);
+    this.scheduleAlarm();
     return new Response(null, { status: 101, webSocket: client });
   }
 
