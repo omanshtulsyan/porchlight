@@ -396,6 +396,11 @@ export class Store {
     this.sql.exec("UPDATE users SET display_name = ? WHERE id = ?", name, userId);
   }
 
+  /** The user reconnected, so any scheduled offline no longer applies. */
+  clearPendingOffline(userId: string) {
+    this.sql.exec("DELETE FROM pending_offline WHERE user_id = ?", userId);
+  }
+
   /** Removes every row that references the user. */
   deleteUser(userId: string) {
     const s = this.sql;
