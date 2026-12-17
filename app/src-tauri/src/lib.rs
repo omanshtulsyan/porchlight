@@ -1,6 +1,7 @@
 mod constants;
 mod crypto;
 mod names;
+mod presence;
 mod protocol;
 mod session;
 mod settings;
