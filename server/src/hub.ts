@@ -44,6 +44,8 @@ function send(ws: WebSocket, msg: ServerMsg): void {
   }
 }
 
+const WAS_ONLINE: Merged = { state: "online", app: null, appSince: null, idleSince: null };
+
 export interface Env {
   HUB: DurableObjectNamespace<Hub>;
 }
@@ -52,6 +54,7 @@ export class Hub extends DurableObject<Env> {
   /** Public so tests can replace it. */
   clock: () => number = Date.now;
   store: Store;
+  private alarmChain: Promise<void> = Promise.resolve();
   graph: ViewerGraph;
   loginUserLimiter = new RateLimiter(LOGIN_USER_LIMIT, LOGIN_WINDOW_MS);
   loginIpLimiter = new RateLimiter(LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
@@ -65,7 +68,7 @@ export class Hub extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage.sql);
-      this.restore();
+      await this.restore();
     });
   }
 
@@ -74,9 +77,9 @@ export class Hub extends DurableObject<Env> {
    * from the socket attachments on demand, so this drops the caches and makes
    * sure an alarm is set for the live sockets and the pending offline rows.
    */
-  restore(): void {
+  restore(): Promise<void> {
     this.graph.invalidate();
-    this.scheduleAlarm();
+    return this.scheduleAlarm();
   }
 
   /** Clears every in-memory cache and map, as a hibernation would. For tests. */
@@ -88,15 +91,28 @@ export class Hub extends DurableObject<Env> {
     this.friendRequestLimiter = new RateLimiter(FRIEND_REQUEST_LIMIT, FRIEND_REQUEST_WINDOW_MS);
   }
 
-  /** Sets the alarm to the earlier of the next sweep (if sockets exist) and the next offline deadline; none if neither. */
-  private scheduleAlarm(): void {
-    let at: number | null = this.store.nextPendingDeadline();
-    if (this.ctx.getWebSockets().length > 0) {
-      const sweep = this.now() + SWEEP_MS;
-      at = at === null ? sweep : Math.min(at, sweep);
-    }
-    if (at === null) void this.ctx.storage.deleteAlarm();
-    else void this.ctx.storage.setAlarm(at);
+  /**
+   * Makes sure an alarm is set for the live sockets and the pending offline rows.
+   * Outside alarm() it only moves the alarm earlier, so a busy Hub cannot keep
+   * sliding the stale sweep forward; alarm() itself (`reset`) sets it afresh.
+   * Calls are chained so the read-then-set steps never interleave.
+   */
+  private scheduleAlarm(reset = false): Promise<void> {
+    const step = async () => {
+      let at: number | null = this.store.nextPendingDeadline();
+      if (this.ctx.getWebSockets().length > 0) {
+        const sweep = this.now() + SWEEP_MS;
+        at = at === null ? sweep : Math.min(at, sweep);
+      }
+      if (at === null) return this.ctx.storage.deleteAlarm();
+      if (!reset) {
+        const current = await this.ctx.storage.getAlarm();
+        if (current !== null && current <= at) return;
+      }
+      return this.ctx.storage.setAlarm(at);
+    };
+    this.alarmChain = this.alarmChain.then(step, step);
+    return this.alarmChain;
   }
 
   now(): number {
@@ -316,20 +332,26 @@ export class Hub extends DurableObject<Env> {
       if (!att) continue;
       const auto = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
       if (now - Math.max(att.lastMsgAt, auto) <= STALE_MS) continue;
+      if (att.clean) continue; // already handled (bye or an earlier sweep)
+      // Mark it handled first, so a late close/error event for this dead peer is ignored.
+      att.clean = true;
+      ws.serializeAttachment(att);
       try {
         ws.close(CLOSE_STALE, "stale");
       } catch {
         // already closing
       }
-      if (!att.clean) this.connectionGone(ws, att, now, false);
+      this.connectionGone(ws, att, now, false);
     }
     for (const row of this.store.duePendingOffline(now)) {
       this.store.clearPendingOffline(row.user_id);
       if (this.mergedOf(row.user_id) !== null) continue; // reconnected after all
       this.store.setLastSeen(row.user_id, row.disconnected_at);
-      this.broadcastPresence(row.user_id);
+      // Diff against "was online", so viewers whose view ignores presence (hidden,
+      // invisible owner) get nothing and cannot learn the real disconnect time.
+      this.fanOut(row.user_id, WAS_ONLINE, null);
     }
-    this.scheduleAlarm();
+    await this.scheduleAlarm(true);
   }
 
   private upgrade(req: Request, user: UserRow, tokenHash: string): Response {

@@ -142,9 +142,9 @@ describe("hibernation", () => {
     const { a, b } = await pair();
     await setClock(T);
     await hello(a, { app: "VS Code" });
-    await runInDurableObject(hub(), (h: Hub) => {
+    await runInDurableObject(hub(), async (h: Hub) => {
       h.dropMemory();
-      h.restore();
+      await h.restore();
     });
     const B = await hello(b);
     expect(B.first).toMatchObject({
@@ -162,9 +162,9 @@ describe("hibernation", () => {
     A.ws.close(1001);
     await A.closed;
     await quiet();
-    await runInDurableObject(hub(), (h: Hub) => {
+    await runInDurableObject(hub(), async (h: Hub) => {
       h.dropMemory();
-      h.restore();
+      await h.restore();
     });
     await at(T + 61_000);
     expect(await B.next()).toMatchObject({ p: { id: a.user.id, state: "offline", lastSeen: T } });
@@ -224,5 +224,91 @@ describe("alarm scheduling", () => {
     await quiet();
     await at(T + 61_000);
     expect(await runInDurableObject(hub(), (_h: Hub, st) => st.storage.getAlarm())).toBeNull();
+  });
+});
+
+const alarmAt = () => runInDurableObject(hub(), (_h: Hub, st) => st.storage.getAlarm());
+
+describe("alarm sliding", () => {
+  it("does not push the stale sweep back when other sockets connect or disconnect", async () => {
+    const { a, b } = await pair();
+    await at(T + 3_600_000); // drain leftovers
+    await setClock(T);
+    await hello(a);
+    await quiet();
+    const first = await alarmAt();
+    expect(first).toBeLessThanOrEqual(T + 60_000);
+
+    await setClock(T + 50_000);
+    const B = await hello(b);
+    await quiet();
+    expect(await alarmAt()).toBeLessThanOrEqual(T + 60_000);
+
+    B.ws.close(1001);
+    await B.closed;
+    await quiet();
+    expect(await alarmAt()).toBeLessThanOrEqual(T + 60_000);
+
+    await runInDurableObject(hub(), async (h: Hub) => {
+      h.dropMemory();
+      await h.restore();
+    });
+    expect(await alarmAt()).toBeLessThanOrEqual(T + 60_000);
+  });
+});
+
+describe("expiry leaks nothing to viewers who may not see it", () => {
+  for (const mode of ["hidden", "invisible"] as const) {
+    it(`sends no frame at grace expiry for ${mode}`, async () => {
+      const { a, b } = await pair();
+      await setClock(T);
+      const B = await hello(b);
+      const A = await hello(a, { app: "VS Code" });
+      await B.next();
+      if (mode === "hidden") await put(`/v1/visibility/${b.user.id}`, { level: "hidden" }, a.token);
+      else await put("/v1/settings", { invisible: true }, a.token);
+      await quiet();
+      while (B.pending() > 0) await B.next();
+
+      A.ws.close(1001);
+      await A.closed;
+      await quiet();
+      await at(T + 61_000);
+      await quiet();
+      expect(B.pending()).toBe(0);
+    });
+  }
+});
+
+describe("late close after a stale sweep", () => {
+  it("is ignored: no second pending row, no second offline frame", async () => {
+    const { a, b } = await pair();
+    await setClock(T);
+    const B = await hello(b);
+    const A = await hello(a, { app: "VS Code" });
+    await B.next();
+    let held: WebSocket | undefined;
+    await runInDurableObject(hub(), (_h: Hub, st) => {
+      held = st.getWebSockets(a.user.id)[0];
+    });
+
+    await setClock(T + 150_000);
+    B.send({ t: "update", state: "active", app: null, idleSeconds: 0 });
+    await quiet();
+    await at(T + 201_000);
+    expect(await A.closed).toBe(4002);
+    await at(T + 201_000 + 61_000);
+    expect(await B.next()).toMatchObject({ p: { id: a.user.id, state: "offline", lastSeen: T + 201_000 } });
+
+    await setClock(T + 400_000);
+    const out = await runInDurableObject(hub(), async (h: Hub, st) => {
+      if (held) await h.webSocketClose(held, 1006);
+      return { had: !!held, pending: pendingCount(st, a.user.id), lastSeen: h.store.userById(a.user.id)!.last_seen };
+    });
+    await quiet();
+    expect(out.had).toBe(true);
+    expect(out.pending).toBe(0);
+    expect(out.lastSeen).toBe(T + 201_000);
+    expect(B.pending()).toBe(0);
   });
 });
