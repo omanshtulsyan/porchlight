@@ -1,4 +1,5 @@
 mod constants;
+pub mod detect;
 mod crypto;
 mod names;
 mod presence;
