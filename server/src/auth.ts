@@ -61,9 +61,14 @@ export function normalizeUsername(s: unknown): string {
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
+/** Drop control characters and unpaired surrogates (which JSON.stringify would emit as \udXXX escapes). */
+export function stripUnsafe(s: string): string {
+  return s.replace(CONTROL, "").replace(/\p{Cs}/gu, "");
+}
+
 export function cleanName(s: unknown, max = DISPLAY_NAME_MAX): string {
   if (typeof s !== "string") throw new HttpError(400, "invalid_input", "invalid name");
-  const c = s.replace(CONTROL, "").trim();
+  const c = stripUnsafe(s).trim();
   if (c.length === 0 || c.length > max) {
     throw new HttpError(400, "invalid_input", `name must be 1-${max} characters`);
   }

@@ -4,7 +4,8 @@ import clientHello from "../../protocol/fixtures/client_hello.json";
 import clientUpdate from "../../protocol/fixtures/client_update.json";
 import serverPresence from "../../protocol/fixtures/server_presence.json";
 import serverSnapshot from "../../protocol/fixtures/server_snapshot.json";
-import { applyUpdate, mergeDevices, redact, type DevicePresence, type Merged } from "../src/presence";
+import { cleanName } from "../src/auth";
+import { applyUpdate, cleanApp, mergeDevices, redact, type DevicePresence, type Merged } from "../src/presence";
 import { parseClientMsg } from "../src/protocol";
 import { HttpError } from "../src/util";
 
@@ -187,5 +188,26 @@ describe("parseClientMsg", () => {
     bad('{"t":"hello","v":"1","deviceId":"d","state":"idle","app":null,"idleSeconds":0}');
     bad('{"t":"hello","v":1,"deviceId":"","state":"idle","app":null,"idleSeconds":0}');
     bad('{"t":"update","state":"idle","app":"' + "x".repeat(5000) + '","idleSeconds":0}');
+  });
+});
+
+describe("cleanApp unicode safety", () => {
+  it("cuts by code points, never splitting a surrogate pair", () => {
+    const out = cleanApp("a" + "\u{1F3B5}".repeat(100))!;
+    expect(Array.from(out)).toHaveLength(64);
+    expect(out.endsWith("\u{1F3B5}")).toBe(true);
+    expect(() => JSON.parse(JSON.stringify(out))).not.toThrow();
+    expect(JSON.stringify(out)).not.toMatch(/\\ud[89a-f]/i);
+  });
+  it("drops lone surrogates", () => {
+    expect(cleanApp("ab\ud83c")).toBe("ab");
+    expect(cleanApp("\udc00x\ud800y")).toBe("xy");
+    expect(cleanApp("\ud83c")).toBeNull();
+  });
+  it("keeps valid pairs intact", () => {
+    expect(cleanApp("Music \u{1F3B5}")).toBe("Music \u{1F3B5}");
+  });
+  it("cleanName also drops lone surrogates", () => {
+    expect(cleanName("Sam\ud83c")).toBe("Sam");
   });
 });

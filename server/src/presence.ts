@@ -1,3 +1,4 @@
+import { stripUnsafe } from "./auth";
 import type { Level } from "./graph";
 import type { PresenceView, PublicUser } from "./protocol";
 
@@ -21,11 +22,10 @@ export interface Merged {
 
 export const APP_NAME_MAX = 64;
 
-/** Trim, drop control characters, cut to 64 chars; an empty name becomes null. */
+/** Trim, drop control characters and lone surrogates, cut to 64 code points; an empty name becomes null. */
 export function cleanApp(app: string | null): string | null {
   if (app === null) return null;
-  // eslint-disable-next-line no-control-regex
-  const s = app.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim().slice(0, APP_NAME_MAX).trim();
+  const s = Array.from(stripUnsafe(app).trim()).slice(0, APP_NAME_MAX).join("").trim();
   return s === "" ? null : s;
 }
 
