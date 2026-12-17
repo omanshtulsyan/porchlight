@@ -1,5 +1,9 @@
 mod constants;
+mod crypto;
+mod names;
 mod protocol;
+mod session;
+mod settings;
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
