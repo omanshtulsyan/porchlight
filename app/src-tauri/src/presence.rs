@@ -117,8 +117,8 @@ impl PresenceMachine {
         self.now_ms = self.now_ms.max(now_ms);
         if locked {
             if self.locked_at.is_none() {
+                // Keep the pre-lock os_idle: idle_seconds = max(os_idle, lock duration).
                 self.locked_at = Some(now_ms);
-                self.os_idle = 0;
             }
             self.emit_if_changed()
         } else {
@@ -194,8 +194,9 @@ mod tests {
         assert_eq!(m.tick(70_000, 3, false), Some(out(Active, Some("B"), 3)));
         // fullscreen stays active
         assert_eq!(m.tick(80_000, 900, true), None);
-        // lock: emits idle at once and stays idle on stray input; unlock + tick -> active
-        assert_eq!(m.screen_locked(true, 100_000), Some(out(Idle, Some("B"), 0)));
+        // lock: emits idle at once, carrying the pre-lock idle time (last tick had os_idle 900);
+        // stays idle on stray input; unlock + tick -> active
+        assert_eq!(m.screen_locked(true, 100_000), Some(out(Idle, Some("B"), 900)));
         assert_eq!(m.tick(110_000, 0, false), None);
         assert_eq!(m.screen_locked(false, 120_000), None);
         assert_eq!(m.tick(120_000, 0, false), Some(out(Active, Some("B"), 0)));
@@ -224,6 +225,22 @@ mod tests {
         assert_eq!(m.current().idle_seconds, 0);
         m.tick(160_000, 5, false);
         assert_eq!(m.current().idle_seconds, 60);
+    }
+
+    #[test]
+    fn lock_keeps_pre_lock_idle_time() {
+        let mut m = PresenceMachine::new(cfg_default());
+        // 120 s since last input (below threshold), then the screen auto-locks.
+        assert_eq!(m.tick(100_000, 120, false), None);
+        assert_eq!(m.screen_locked(true, 100_500), Some(out(Idle, None, 120)));
+        // lock duration overtakes os_idle later
+        m.tick(400_000, 5, false);
+        assert_eq!(m.current().idle_seconds, 299);
+        // already idle (past threshold) when locked: current() does not under-report
+        let mut m = PresenceMachine::new(cfg_default());
+        assert_eq!(m.tick(50_000, 400, false), Some(out(Idle, None, 400)));
+        assert_eq!(m.screen_locked(true, 51_000), None);
+        assert_eq!(m.current().idle_seconds, 400);
     }
 
     #[test]
