@@ -1,3 +1,4 @@
+mod api;
 mod constants;
 pub mod detect;
 mod crypto;
@@ -5,6 +6,7 @@ mod names;
 mod presence;
 mod protocol;
 mod session;
+mod ws;
 mod settings;
 
 use tauri::image::Image;
