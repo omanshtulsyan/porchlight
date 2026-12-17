@@ -1,0 +1,7 @@
+{
+  "name": "porchlight-fake-friend",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "hash-wasm": "^4.12.0", "ws": "^8.18.0" }
+}

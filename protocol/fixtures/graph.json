@@ -1,0 +1,10 @@
+{
+  "me": {"id":"01JFQ3Z5K8X9N2M4P6R7S8T9V0","username":"rahul","displayName":"Rahul"},
+  "settings": {"invisible":false,"defaultVisibility":"full"},
+  "friends": [{"id":"01JFQ3Z6A1B2C3D4E5F6G7H8J9","username":"aditi","displayName":"Aditi"}],
+  "incoming": [{"id":"01JFQ3Z8X1Y2Z3A4B5C6D7E8F9","user":{"id":"01JFQ3Z7M1N2P3Q4R5S6T7V8W9","username":"karan","displayName":"Karan"},"createdAt":1765990000000}],
+  "outgoing": [{"id":"01JFQ3Z9G1H2J3K4M5N6P7Q8R9","user":{"id":"01JFQ3ZAS1T2V3W4X5Y6Z7A8B9","username":"meera","displayName":"Meera"},"createdAt":1765995000000}],
+  "groups": [],
+  "blocks": [],
+  "visibility": {"01JFQ3Z6A1B2C3D4E5F6G7H8J9":"status"}
+}

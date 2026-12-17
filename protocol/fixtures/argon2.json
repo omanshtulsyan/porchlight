@@ -1,0 +1,17 @@
+[
+  {
+    "username": "Alice_1",
+    "password": "correct horse battery staple",
+    "hashB64": "O9hC//wUcUa2/0czo1BJtH/8LfiNcW2QdDhG3Roqi2M="
+  },
+  {
+    "username": "alice_1",
+    "password": "correct horse battery staple",
+    "hashB64": "O9hC//wUcUa2/0czo1BJtH/8LfiNcW2QdDhG3Roqi2M="
+  },
+  {
+    "username": "bob",
+    "password": "pässwörd-ünïcode 🙂",
+    "hashB64": "p0Oz/Md76dykk0odHZYVI22uOqbYeM54S86rEqvpJk4="
+  }
+]

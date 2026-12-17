@@ -1,0 +1,5 @@
+{"t":"snapshot","now":1766000000000,"people":[
+{"id":"01JFQ3Z5K8X9N2M4P6R7S8T9V0","username":"rahul","displayName":"Rahul","state":"online","app":"VS Code","appSince":1765992800000,"idleSince":null,"lastSeen":null},
+{"id":"01JFQ3Z6A1B2C3D4E5F6G7H8J9","username":"aditi","displayName":"Aditi","state":"idle","app":null,"appSince":null,"idleSince":1765999280000,"lastSeen":null},
+{"id":"01JFQ3Z7M1N2P3Q4R5S6T7V8W9","username":"karan","displayName":"Karan","state":"offline","app":null,"appSince":null,"idleSince":null,"lastSeen":1765989200000}
+]}
