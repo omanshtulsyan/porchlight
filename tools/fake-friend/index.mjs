@@ -60,15 +60,23 @@ async function api(method, path, { token, body } = {}) {
   return data;
 }
 
-/** Signs up, or logs in when the name is already taken. Returns the session token. */
+/**
+ * Logs in, or signs up when the account does not exist yet. Login goes first so
+ * repeat runs never touch the 5/hour signup limiter. Returns the session token.
+ */
 async function signIn(username, password) {
   const passwordHash = await prehash(username, password);
   try {
+    return (await api("POST", "/v1/login", { body: { username, passwordHash, deviceName: "fake-friend" } })).token;
+  } catch (e) {
+    if (e.code !== "invalid_credentials") throw e;
+  }
+  try {
     return (await api("POST", "/v1/signup", { body: { username, passwordHash } })).token;
   } catch (e) {
-    if (e.code !== "username_taken") throw e;
+    if (e.code === "username_taken") throw new Error(`${username} exists but the password is wrong`);
+    throw e;
   }
-  return (await api("POST", "/v1/login", { body: { username, passwordHash, deviceName: "fake-friend" } })).token;
 }
 
 /** Sends a request from `token` to `target`, then accepts it as the target. */
