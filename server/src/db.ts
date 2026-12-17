@@ -158,4 +158,35 @@ export class Store {
     if (now - lastUsed < 24 * 60 * 60 * 1000) return;
     this.sql.exec("UPDATE sessions SET last_used_at = ? WHERE token_hash = ?", now, tokenHash);
   }
+
+  /** Deletes the user's sessions (all, or all but one) and returns the revoked token hashes. */
+  revokeSessions(userId: string, exceptTokenHash?: string): string[] {
+    const rows = this.sql
+      .exec("SELECT token_hash FROM sessions WHERE user_id = ?", userId)
+      .toArray()
+      .map((r) => r.token_hash as string)
+      .filter((h) => h !== exceptTokenHash);
+    for (const h of rows) this.deleteSession(h);
+    return rows;
+  }
+
+  setPassword(userId: string, pwHash: string) {
+    this.sql.exec("UPDATE users SET pw_hash = ? WHERE id = ?", pwHash, userId);
+  }
+
+  setRecoveryHash(userId: string, recoveryHash: string) {
+    this.sql.exec("UPDATE users SET recovery_hash = ? WHERE id = ?", recoveryHash, userId);
+  }
+
+  /** Removes every row that references the user. */
+  deleteUser(userId: string) {
+    const s = this.sql;
+    s.exec("DELETE FROM sessions WHERE user_id = ?", userId);
+    s.exec("DELETE FROM friendships WHERE user_a = ? OR user_b = ?", userId, userId);
+    s.exec("DELETE FROM friend_requests WHERE from_id = ? OR to_id = ?", userId, userId);
+    s.exec("DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?", userId, userId);
+    s.exec("DELETE FROM visibility WHERE owner_id = ? OR viewer_id = ?", userId, userId);
+    s.exec("DELETE FROM pending_offline WHERE user_id = ?", userId);
+    s.exec("DELETE FROM users WHERE id = ?", userId);
+  }
 }

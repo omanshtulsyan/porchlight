@@ -106,3 +106,88 @@ export async function me(hub: Hub, req: Request): Promise<Response> {
   return json({ user: publicUser(user) });
 }
 
+
+/** Counts a failed credential check toward the per-username login limit. */
+function failCredentials(hub: Hub, username: string): never {
+  hub.loginUserLimiter.allow(`login:u:${username}`, hub.now());
+  throw new HttpError(401, "invalid_credentials", "wrong credentials");
+}
+
+function checkUserLimit(hub: Hub, username: string) {
+  if (!hub.loginUserLimiter.peek(`login:u:${username}`, hub.now())) {
+    throw new HttpError(429, "rate_limited", "too many attempts, try again later");
+  }
+}
+
+/** Verifies the signed-in user's password hash; failures count toward their login limit. */
+async function requirePassword(hub: Hub, user: UserRow, given: unknown): Promise<void> {
+  checkUserLimit(hub, user.username);
+  const hash = await sha256Hex(decodePasswordHash(given));
+  if (!timingSafeEqual(hash, user.pw_hash)) failCredentials(hub, user.username);
+}
+
+/** Replaces the recovery hash with a fresh code and returns the code. */
+async function rotateRecoveryCode(hub: Hub, userId: string): Promise<string> {
+  const recoveryCode = newRecoveryCode();
+  hub.store.setRecoveryHash(userId, await sha256Hex(normalizeRecoveryCode(recoveryCode)));
+  return recoveryCode;
+}
+
+export async function recover(hub: Hub, req: Request): Promise<Response> {
+  const now = hub.now();
+  if (!hub.loginIpLimiter.allow(clientIp(req), now)) {
+    throw new HttpError(429, "rate_limited", "too many attempts, try again later");
+  }
+  const body = await readJson<{
+    username?: unknown;
+    recoveryCode?: unknown;
+    newPasswordHash?: unknown;
+  }>(req);
+  const username = normalizeUsername(body.username);
+  const newPw = decodePasswordHash(body.newPasswordHash);
+  if (typeof body.recoveryCode !== "string") {
+    throw new HttpError(400, "invalid_input", "invalid recoveryCode");
+  }
+  checkUserLimit(hub, username);
+
+  const user = hub.store.userByUsername(username);
+  const given = await sha256Hex(normalizeRecoveryCode(body.recoveryCode));
+  const ok = timingSafeEqual(given, user?.recovery_hash ?? "0".repeat(64)) && user !== null;
+  if (!ok) failCredentials(hub, username);
+
+  hub.store.setPassword(user.id, await sha256Hex(newPw));
+  const recoveryCode = await rotateRecoveryCode(hub, user.id);
+  hub.closeSessions(hub.store.revokeSessions(user.id));
+  const token = await issueSession(hub, user.id, null);
+  return json({ token, recoveryCode });
+}
+
+export async function changePassword(hub: Hub, req: Request): Promise<Response> {
+  const { user } = await hub.authenticate(req);
+  const body = await readJson<{ oldHash?: unknown; newHash?: unknown }>(req);
+  await requirePassword(hub, user, body.oldHash);
+  const newPw = decodePasswordHash(body.newHash);
+
+  hub.store.setPassword(user.id, await sha256Hex(newPw));
+  // Every session goes, the caller's included: the returned token replaces it.
+  hub.closeSessions(hub.store.revokeSessions(user.id));
+  const token = await issueSession(hub, user.id, null);
+  return json({ token });
+}
+
+export async function regenerateRecoveryCode(hub: Hub, req: Request): Promise<Response> {
+  const { user } = await hub.authenticate(req);
+  const body = await readJson<{ passwordHash?: unknown }>(req);
+  await requirePassword(hub, user, body.passwordHash);
+  return json({ recoveryCode: await rotateRecoveryCode(hub, user.id) });
+}
+
+export async function deleteAccount(hub: Hub, req: Request): Promise<Response> {
+  const { user } = await hub.authenticate(req);
+  const body = await readJson<{ passwordHash?: unknown }>(req);
+  await requirePassword(hub, user, body.passwordHash);
+  const revoked = hub.store.revokeSessions(user.id);
+  hub.store.deleteUser(user.id);
+  hub.closeSessions(revoked);
+  return json({ ok: true });
+}

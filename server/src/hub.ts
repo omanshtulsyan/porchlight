@@ -36,6 +36,9 @@ export class Hub extends DurableObject<Env> {
     return this.clock();
   }
 
+  /** Closes the sockets of revoked sessions. Task 4 implements it. */
+  closeSessions(_tokenHashes: string[]): void {}
+
   async authenticate(req: Request): Promise<{ user: UserRow; tokenHash: string }> {
     const m = /^Bearer (\S+)$/.exec(req.headers.get("Authorization") ?? "");
     if (!m) throw new HttpError(401, "unauthorized", "missing or invalid token");
@@ -67,6 +70,14 @@ export class Hub extends DurableObject<Env> {
         return account.logout(this, req);
       case "GET /v1/me":
         return account.me(this, req);
+      case "DELETE /v1/me":
+        return account.deleteAccount(this, req);
+      case "POST /v1/recover":
+        return account.recover(this, req);
+      case "POST /v1/password":
+        return account.changePassword(this, req);
+      case "POST /v1/recovery-code":
+        return account.regenerateRecoveryCode(this, req);
     }
     throw new HttpError(404, "not_found", "no such route");
   }
