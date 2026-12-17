@@ -103,12 +103,15 @@ impl LocalSettings {
         }
     }
 
-    /// Most-recently-used first, max 50. `true` only when the name was not already present.
+    /// Most-recently-used first, max 50. `true` only when the name was not already present
+    /// (an existing entry is moved to the front, keeping its stored spelling).
     pub fn add_recent_app(&mut self, name: &str) -> bool {
         let Some(name) = clean(name) else {
             return false;
         };
-        if self.recent_apps.iter().any(|a| a.eq_ignore_ascii_case(&name)) {
+        if let Some(i) = self.recent_apps.iter().position(|a| a.eq_ignore_ascii_case(&name)) {
+            let existing = self.recent_apps.remove(i);
+            self.recent_apps.insert(0, existing);
             return false;
         }
         self.recent_apps.insert(0, name);
@@ -234,11 +237,28 @@ mod tests {
         assert!(s.add_recent_app("Chrome"));
         assert_eq!(s.recent_apps, vec!["Chrome", "VS Code"]);
         assert!(!s.add_recent_app("VS Code")); // already present: no save cue
+        assert_eq!(s.recent_apps, vec!["VS Code", "Chrome"]); // ...but moved to front
         assert!(!s.add_recent_app("   "));
         for i in 0..80 {
             s.add_recent_app(&format!("app{i}"));
         }
         assert_eq!(s.recent_apps.len(), 50);
         assert_eq!(s.recent_apps[0], "app79");
+    }
+
+    #[test]
+    fn re_adding_an_app_moves_it_to_front() {
+        let mut s = LocalSettings::default();
+        assert!(s.add_recent_app("A"));
+        assert!(s.add_recent_app("B"));
+        assert!(!s.add_recent_app("a")); // case-insensitive; stored spelling kept
+        assert_eq!(s.recent_apps, vec!["A", "B"]);
+        // the main app survives a flood of new ones while it keeps being re-added
+        for i in 0..60 {
+            s.add_recent_app(&format!("x{i}"));
+            s.add_recent_app("A");
+        }
+        assert_eq!(s.recent_apps.len(), 50);
+        assert_eq!(s.recent_apps[0], "A");
     }
 }
