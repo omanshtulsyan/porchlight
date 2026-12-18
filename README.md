@@ -13,10 +13,10 @@ Milestone 1 covers accounts, friends, live presence, the tray menu, a dashboard 
 
 - Friends see: online/idle/offline, the app in front, how long you've been idle.
 - Never: window titles, what you type, your screen. Nothing is stored about what you did.
-- Presence is never stored. The server keeps it in memory only. The only connection-related data on disk is when you were last seen.
+- Presence is never stored. The server keeps it in memory only. The only connection-related data on disk is when you were last seen, plus a short-lived disconnect timer (about a minute) that is deleted once you go offline or come back.
 - Porchlight never asks for Screen Recording, Accessibility or Input Monitoring permission, and never reads window titles.
 - Your password is hashed on your device (Argon2id) before it is sent, so the server never sees it.
-- You control what friends see: Full, Status only or Hidden per person, an Invisible switch, "Share what I'm using", and a list of apps that are never shown. Those lists stay on your device.
+- You control what friends see: Full, Status only or Hidden per person, an Invisible switch, "Share what I'm using", and a list of apps that are never shown. The per-person levels and Invisible are stored on the server; the list of apps that are never shown stays on your device.
 - Every visibility rule is enforced on the server, not in the app.
 
 ## Development setup
