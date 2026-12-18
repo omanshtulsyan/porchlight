@@ -475,7 +475,7 @@ IDs are ULIDs. No table holds app names, states or timestamps of activity, apart
 ## 9. Budgets and acceptance checks
 
 **Client resources** (macOS, measured; Windows checked by the tester)
-- Tray only, signed in, 10 friends live: RSS ≤ 35 MB, average CPU ≤ 0.1% over 10 min, no timer wake-ups more often than every 10 s.
+- Tray only, signed in, 10 friends live: physical footprint (`footprint <pid>`, what Activity Monitor shows as Memory) ≤ 35 MB, average CPU ≤ 0.1% over 10 min, no timer wake-ups more often than every 10 s.
 - The dashboard or widget may add ≤ 80 MB each, only while open. Memory must drop back after closing.
 - Installer ≤ 15 MB.
 

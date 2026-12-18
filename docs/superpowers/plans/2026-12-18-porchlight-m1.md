@@ -41,7 +41,7 @@
 - **Protocol version** `v` = 1. Any other version gets `{"t":"error","code":"upgrade_required"}` and the socket is closed with code 4000.
 - **Server URL:** the client's default server comes from the build-time env `PORCHLIGHT_DEFAULT_SERVER`, falling back to `http://127.0.0.1:8787` (wrangler dev).
 - **Resource budget** (macOS release build, tray only, signed in, 2+ friends live):
-  - RSS ≤ 35 MB;
+  - physical footprint (`footprint <pid>`) ≤ 35 MB (amended 2026-12-18 by the user: `ps` RSS counts shared system-framework pages);
   - average CPU ≤ 0.1% over 10 min;
   - no timer wake-ups more often than every 10 s.
 - **Exact copy** (from spec §5):
@@ -1221,8 +1221,8 @@ expect(api.updateLocalSettings).toHaveBeenCalledWith({ exclusions: ["Spotify"] }
   9. No macOS permission prompt appeared at any point.
 - [ ] **Step 4: Resource budget.**
   - With the tray only (no windows), signed in, two fake friends cycling, sample every 30 s for 10 min: `ps -o rss=,%cpu= -p <pid>`, and `top -l 1 -pid <pid> -stats pid,idlew` for wake-ups.
-  - Expected: max RSS ≤ 35 MB, average CPU ≤ 0.1%.
-  - Then open and close the dashboard and confirm RSS returns within about 10 MB of the pre-open value within 30 s.
+  - Expected: max physical footprint ≤ 35 MB, average CPU ≤ 0.1%.
+  - Then open and close the dashboard and confirm footprint returns within about 10 MB of the pre-open value within 30 s.
   - Write the numbers to `docs/m1-verification.md`.
 - [ ] **Step 5: Hand the user the checks that need a human:**
   - lock the screen (friends see idle within about 1 s);
