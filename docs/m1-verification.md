@@ -2,14 +2,13 @@
 
 ## Overall status: NOT SIGNED OFF
 
-M1 verification is incomplete. Two things block sign-off and neither can be closed by an agent:
+M1 verification is incomplete. Human-only checks are open and an agent cannot close them: UI click-through, menu Quit, permission prompts, dashboard close and memory recovery, timer wake-ups (needs root), notch fullscreen (H12) and the other Step 5 checks. See "Hand-off checklist" at the end, where each check has a Result column to fill in. A check with no result there is not passed.
 
-1. **Resource budget fails as specified.** Max `ps` RSS is 74.9 MiB against the spec's RSS <= 35 MB. Only the user can amend the budget or ask for an RSS-reduction task. See "Decision needed: RSS budget".
-2. **Human-only checks are open.** UI click-through, menu Quit, permission prompts, dashboard close and RSS recovery, timer wake-ups (needs root) and the four Step 5 checks. See "Hand-off checklist" at the end, where each check has a Result column to fill in. A check with no result there is not passed.
+The memory budget was amended by the user to physical footprint (spec line 479, "10 friends live"). It has now been measured that way, with 10 live friends: see "Step 4: resource budget" (second run). Average CPU came out at the limit, with no margin.
 
-Passed so far: build, `.dmg` size, items 1 and 8, CPU average, and the REST/settings-driven versions of items 2 to 6 and the Apple-event quit.
+Passed so far: build, `.dmg` size, item 8, the REST/settings-driven versions of items 2 to 6, the Apple-event quit, footprint with 10 friends live. Item 1 passed only to poll granularity (see its row); the 5 s bound is not demonstrated.
 
-Run on the dev Mac (Apple Silicon, macOS 27), 2026-12-18. Release `.app` built with `npm run tauri build -- --bundles app,dmg`, run against `wrangler dev` on `http://127.0.0.1:8787`, with two fake friends (`fakea`, `fakeb`, `--script cycle --interval 20`).
+Run on the dev Mac (Apple Silicon, macOS 27), 2026-12-18. Release `.app` built with `npm run tauri build -- --bundles app,dmg`, run against `wrangler dev` on `http://127.0.0.1:8787`, with two fake friends (`fakea`, `fakeb`, `--script cycle --interval 20`) for the first run (items 1 to 8). Step 4 was re-run with 10 friends, see there.
 
 Method note: this run had no screen access, so nothing was clicked. The release build has no sign-in shortcut, so the test account (`plverify`) was created through the REST API and its token written to the app's `session.json`. Items 2 to 4 were driven through the server REST API with that token, exactly what the dashboard calls. Items 5 and 6 were driven by editing the app's `settings.json` and restarting the app. Apps were switched with `open -a`. Everything marked "UI click-through pending" still needs a person to click it once.
 
@@ -26,7 +25,7 @@ Method note: this run had no screen access, so nothing was clicked. The release 
 
 | # | Item | Result |
 | --- | --- | --- |
-| 1 | Switching apps shows on fake-friend within 5 s | PASS. Opening Calculator showed `online · Calculator` on fakea within the 7 s poll, and Finder/Calculator switches showed on later polls (the 3 s hold applies). Measured to the poll interval, not to the second. |
+| 1 | Switching apps shows on fake-friend within 5 s | PASS (<= 7 s, poll-bound). Opening Calculator showed `online · Calculator` on fakea within the 7 s poll, and Finder/Calculator switches showed on later polls (the 3 s hold applies). The poll was every 7 s, so what was shown is <= 7 s, not <= 5 s. The 5 s bound follows from the 3 s hold plus one send and one fan-out, but it has not been measured; to close it, timestamp the fake-friend output (or run H14 below). |
 | 2 | "Status only" removes the app for that friend | PASS, verified via API (`PUT /v1/visibility/:id {"level":"status"}`), UI click-through pending (controller). fakea went from `online · Finder` to `online`; fakeb (still Full) kept seeing the app. |
 | 3 | "Hidden" makes fake-friend print offline | PASS, verified via API, UI click-through pending (controller). fakea printed `offline (last seen never)`. |
 | 4 | Invisible on: offline with frozen last seen; off: online | PASS, verified via API (`PUT /v1/settings {"invisible":…}`), UI click-through pending (controller). Both fakes printed `offline (last seen 15:10)`, and after switching off again `online · <app>`. |
@@ -38,26 +37,34 @@ Method note: this run had no screen access, so nothing was clicked. The release 
 
 ## Step 4: resource budget
 
-Tray only, no windows, signed in, two fake friends cycling (one update per friend every 20 s). PID sampled every 30 s for 10 minutes (21 samples) with `ps -o rss=,%cpu=` and `top -l 2 -s 1 -pid <pid> -stats pid,idlew`.
+Budget (spec line 479, amended by the user): tray only, signed in, **10 friends live**: physical footprint (`footprint <pid>`) <= 35 MB, average CPU <= 0.1% over 10 min, no timer wake-ups more often than every 10 s.
+
+### Second run: 10 friends live (fix round 2)
+
+Release `.app` (`npm run tauri build -- --bundles app`) built from this branch after the fixes, run with `HOME` pointed at a scratch directory so the user's real `session.json` and `settings.json` were not touched. Server: `wrangler dev` on 127.0.0.1:8787 with state persisted in a scratch directory. Account `plverify` plus ten fake friends `ff1` to `ff10` (`--script cycle --interval 20`, every one befriended with `plverify` and streaming presence). The app was signed in with no windows open. All processes were stopped by PID afterwards.
 
 | Metric | Budget | Measured | Result |
 | --- | --- | --- | --- |
-| Max RSS (`ps`) | ≤ 35 MB | **74.9 MiB** at launch (76688 KB), settled around 68 to 70 MiB | **OVER BUDGET** |
-| Physical footprint (`footprint`) | (not in the plan) | **15 MB** | for information |
-| Average CPU (`ps %cpu`) | ≤ 0.1% | 0.014% (total CPU time 0.49 s after about 12 min) | PASS |
-| Timer wake-ups | none more often than every 10 s | INCONCLUSIVE. `top` IDLEW read 1 to 6 per sample and `top -l 2 -s 10` read 6 over a 10 s window. `top` counts all idle wake-ups (network and detection events, not only timers), so this does not separate timers from events. Needs `powermetrics` (root) or Instruments. | not proven |
+| Physical footprint (`footprint`) | <= 35 MB | **15 to 17 MB** over 21 samples (30 s apart, then a 10 min window) with 10 friends live | PASS |
+| Average CPU | <= 0.1% | **0.100%**: 0.60 s CPU time (1.02 s to 1.62 s by `ps time`, 10 ms resolution) over a contiguous 600 s window | AT THE LIMIT, no margin. Earlier samples gave 0.11% over the first 5.5 min and about 0.05% over the whole run (which included a machine-sleep gap), so it is 0.05 to 0.11% depending on the window. Friends changing apps every 20 s each (about one presence frame per 2 s) is the main cost. |
+| `ps` RSS, for information only | (no budget) | 77 MB at launch, settling to 28 to 41 MB | for information |
+| Timer wake-ups | none more often than every 10 s | NOT MEASURED. Needs `powermetrics` (root) or Instruments, see H9. | open |
 
-RSS finding: `ps` RSS counts shared system-framework pages (AppKit, WebKit, dyld cache) the process has touched. The part that is actually the app's own memory is the 15 MB footprint, which is under the 35 MB target. But measured the way the plan specifies, RSS is about twice the budget, so it is reported as a finding and the budget in the plan or spec probably needs to say footprint instead of RSS. Not hidden and not fixed here.
+The first run (below) used 2 friends, which is not the budget's 10-friend condition. It is kept for the record only.
 
-Dashboard open and close:
+### First run: 2 friends (fix round 1), for the record
+
+Tray only, no windows, signed in, two fake friends cycling (one update per friend every 20 s). PID sampled every 30 s for 10 minutes (21 samples) with `ps -o rss=,%cpu=` and `top -l 2 -s 1 -pid <pid> -stats pid,idlew`. This used the old RSS wording of the budget, so the RSS row failed: max `ps` RSS 74.9 MiB at launch (76688 KB), settled around 68 to 70 MiB. Physical footprint was 15 MB and average CPU 0.014%. Timer wake-ups were inconclusive (`top` IDLEW counts all idle wake-ups, events included).
+
+Dashboard open and close (first run):
 
 | Step | RSS | Footprint |
 | --- | --- | --- |
 | Before opening | 70.0 MB (ps, 68.3 MiB) | 15 MB |
 | After opening (single-instance launch via `open -n`, 15 s and 30 s later) | 104.9 MB and 105.2 MB | 31 MB |
-| After closing, back within about 10 MB of the pre-open value | PENDING (controller). There is no click-free way to close the window in a release build (the debug-only `PORCHLIGHT_DEV_LOGIN` only signs in), so the close was not tested. | |
+| After closing, back within about 10 MB of the pre-open value | PENDING (human, H8). There is no click-free way to close the window in a release build. | |
 
-Opening the dashboard added about 35 MB RSS and 16 MB footprint, inside the "≤ 80 MB while open" budget.
+Opening the dashboard added about 16 MB of footprint, inside the "<= 80 MB while open" budget.
 
 ## Other findings
 
@@ -71,16 +78,9 @@ Opening the dashboard added about 35 MB RSS and 16 MB footprint, inside the "≤
 - [ ] Full-screen a video and stay idle past the threshold: stays active. PENDING (human)
 - [ ] Leave the Mac untouched past the threshold: idle within 10 s. PENDING (human)
 
-## Decision needed: RSS budget (user)
+## Decision on the memory budget (done)
 
-Spec line 478 (`docs/superpowers/specs/2026-12-18-porchlight-design.md`) and the plan's Global Constraints say "RSS <= 35 MB". Measured: `ps` RSS 68 to 75 MiB, physical footprint 15 MB. Nothing in the spec or plan has been changed, because a binding budget is the user's call. Until the user decides, this item is OPEN and counts as failed.
-
-Choose one:
-
-- (a) Amend to footprint. Proposed wording, not applied: "Tray only, signed in, 10 friends live: physical footprint (`footprint <pid>`) <= 35 MB, average CPU <= 0.1% over 10 min, no timer wake-ups more often than every 10 s." Apply the same change to the plan's Global Constraints and Task 15 step. The current result (15 MB) then passes. Rationale for the user to weigh: `ps` RSS counts shared AppKit/WebKit/dyld-cache pages the app has touched and cannot be reduced by app code much; footprint is the app's own dirty memory.
-- (b) Keep RSS <= 35 MB. Open a task to cut RSS. Expect this to be hard with a WebView-based tray app, since the shared framework pages dominate.
-
-Decision: ______ (a / b), by ______, date ______
+The user amended the budget from RSS to physical footprint, with 10 friends live (spec line 479). RSS counts shared AppKit/WebKit/dyld-cache pages the app has touched; footprint is the app's own dirty memory. The amended budget is measured above and passes.
 
 ## Hand-off checklist (human; fill in Result)
 
@@ -99,7 +99,10 @@ Use the release `.app` (`npm run tauri build -- --bundles app,dmg`) against a ru
 | H9 | Timer wake-ups | Tray only, signed in, `sudo powermetrics --samplers tasks -i 10000 -n 6` (or Instruments System Trace). No timer wake-up more often than every 10 s. `top` IDLEW is not sufficient because it counts event wake-ups. | |
 | H10 | Lock screen | Friends see idle within about 1 s. | |
 | H11 | Lid close | Friends see offline at once, online again on wake. | |
-| H12 | Full-screen video | Stays active past the idle threshold. | |
+| H12 | Full-screen video | Stays active past the idle threshold. Run it on the built-in display of a notched MacBook (the dev Mac is one), in native fullscreen (Safari or QuickTime), not just a zoomed window. Native fullscreen sits below the camera housing, so the window is not exactly the display rectangle; detection now also accepts a window that fills the display below the notch when no menu bar is showing. That geometry is inferred and covered by unit tests, but it has not been seen on a device. If it fails, note the window rect (`cargo run --bin probe`). | |
 | H13 | Idle threshold | Leave the Mac untouched past the threshold. Idle within 10 s. | |
+| H14 | Item 1 timing | Switch apps while a fake friend prints with timestamps (or watch another account's tray). The new app shows within 5 s of the switch (3 s hold plus one hop). | |
+| H15 | Network change | With the app online, change Wi-Fi network (or toggle the VPN). The tray goes Online again within a few seconds without waiting for the heartbeat. | |
+| H16 | Update required | Run the app against a server built with `PROTOCOL_VERSION = 2`. The tray header reads "Update required", the dashboard shows the notice, and the server sees one connection, not one per second. | |
 
 Background for H8: closing the dashboard must not quit the app. It is routed past the quit path by `window::exit_caused_by_dashboard_close`, and event order was confirmed from the tauri-runtime-wry source (window listeners run before the last-window `ExitRequested`). It has not been exercised live.
