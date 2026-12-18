@@ -38,7 +38,11 @@ impl Names {
             if key.is_empty() {
                 None
             } else {
-                self.apps.get(key).map(String::as_str)
+                // exe names are matched case-insensitively (the keys of `.exe` entries are lowercase)
+                self.apps
+                    .get(key)
+                    .or_else(|| if key.to_lowercase().ends_with(".exe") { self.apps.get(&key.to_lowercase()) } else { None })
+                    .map(String::as_str)
             }
         };
         let chosen = lookup(id)
@@ -99,6 +103,27 @@ mod tests {
         let n = Names::builtin();
         assert_eq!(n.display_name("com.microsoft.VSCode", "Code", &none()), Some("VS Code".into()));
         assert_eq!(n.display_name("aces.exe", "aces", &none()), Some("War Thunder".into()));
+    }
+
+    #[test]
+    fn windows_exes_map_case_insensitively() {
+        let n = Names::builtin();
+        for (id, want) in [
+            ("code.exe", "VS Code"),
+            ("Code.exe", "VS Code"),
+            ("chrome.exe", "Google Chrome"),
+            ("msedge.exe", "Microsoft Edge"),
+            ("discord.exe", "Discord"),
+            ("spotify.exe", "Spotify"),
+            ("steam.exe", "Steam"),
+            ("aces.exe", "War Thunder"),
+            ("photoshop.exe", "Photoshop"),
+            ("explorer.exe", "File Explorer"),
+            ("windowsterminal.exe", "Terminal"),
+            ("vlc.exe", "VLC"),
+        ] {
+            assert_eq!(n.display_name(id, "whatever", &none()), Some(want.into()), "{id}");
+        }
     }
 
     #[test]

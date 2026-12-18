@@ -3,8 +3,16 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod other;
+// Not named `windows`: that would clash with the `windows` crate in paths.
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod win;
+mod winutil;
+
+#[cfg(windows)]
+pub use win::set_session_end_hook;
 
 use std::sync::Arc;
 
@@ -38,7 +46,12 @@ pub fn platform() -> Arc<dyn Platform> {
     Arc::new(macos::MacPlatform::new())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn platform() -> Arc<dyn Platform> {
+    Arc::new(win::WinPlatform::new())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn platform() -> Arc<dyn Platform> {
     Arc::new(other::NullPlatform)
 }
