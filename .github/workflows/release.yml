@@ -2,9 +2,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-    # Temporary: workflow_dispatch only exists once this file is on the default branch, so the
-    # branch push is how m3-windows is built before merge. Remove with the merge.
-    branches: ['m3-windows']
   workflow_dispatch:
 
 permissions:
