@@ -71,7 +71,7 @@ export async function connect(token: string): Promise<Conn> {
 }
 
 let devices = 0;
-export async function hello(u: SignedUp, o: Partial<{ app: string | null; state: string; idleSeconds: number; deviceId: string }> = {}) {
+export async function hello(u: SignedUp, o: Partial<{ app: string | null; state: string; idleSeconds: number; deviceId: string; appSeconds: number }> = {}) {
   const c = await connect(u.token);
   c.send({
     t: "hello",
@@ -80,6 +80,7 @@ export async function hello(u: SignedUp, o: Partial<{ app: string | null; state:
     state: o.state ?? "active",
     app: o.app ?? null,
     idleSeconds: o.idleSeconds ?? 0,
+    ...(o.appSeconds === undefined ? {} : { appSeconds: o.appSeconds }),
   });
   return { ...c, first: await c.next() };
 }

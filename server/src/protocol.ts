@@ -7,6 +7,8 @@ export interface Hello {
   state: "active" | "idle";
   app: string | null;
   idleSeconds: number;
+  /** Optional: how long the app has already been in front, so a reconnect keeps its timer. */
+  appSeconds?: number;
 }
 export interface Update {
   t: "update";
@@ -72,7 +74,12 @@ export function parseClientMsg(text: string): ClientMsg {
       if (typeof o.deviceId !== "string" || o.deviceId.length < 1 || o.deviceId.length > DEVICE_ID_MAX) {
         invalid();
       }
-      return { t: "hello", v: o.v as number, deviceId: o.deviceId, ...presenceFields(o) };
+      const hello: Hello = { t: "hello", v: o.v as number, deviceId: o.deviceId, ...presenceFields(o) };
+      if (o.appSeconds !== undefined) {
+        if (typeof o.appSeconds !== "number" || !Number.isFinite(o.appSeconds) || o.appSeconds < 0) invalid();
+        hello.appSeconds = o.appSeconds;
+      }
+      return hello;
     }
     case "update":
       return { t: "update", ...presenceFields(o) };

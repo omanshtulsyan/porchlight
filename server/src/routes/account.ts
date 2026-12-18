@@ -98,6 +98,7 @@ export async function login(hub: Hub, req: Request): Promise<Response> {
 export async function logout(hub: Hub, req: Request): Promise<Response> {
   const { tokenHash } = await hub.authenticate(req);
   hub.store.deleteSession(tokenHash);
+  hub.closeSessions([tokenHash]);
   return json({ ok: true });
 }
 
@@ -157,7 +158,8 @@ export async function recover(hub: Hub, req: Request): Promise<Response> {
 
   hub.store.setPassword(user.id, await sha256Hex(newPw));
   const recoveryCode = await rotateRecoveryCode(hub, user.id);
-  hub.closeSessions(hub.store.revokeSessions(user.id));
+  hub.store.revokeSessions(user.id);
+  hub.closeUserSockets(user.id);
   const token = await issueSession(hub, user.id, null);
   return json({ token, recoveryCode, user: publicUser(user) });
 }
@@ -170,7 +172,8 @@ export async function changePassword(hub: Hub, req: Request): Promise<Response> 
 
   hub.store.setPassword(user.id, await sha256Hex(newPw));
   // Every session goes, the caller's included: the returned token replaces it.
-  hub.closeSessions(hub.store.revokeSessions(user.id));
+  hub.store.revokeSessions(user.id);
+  hub.closeUserSockets(user.id);
   const token = await issueSession(hub, user.id, null);
   return json({ token });
 }
@@ -186,7 +189,7 @@ export async function deleteAccount(hub: Hub, req: Request): Promise<Response> {
   const { user } = await hub.authenticate(req);
   const body = await readJson<{ passwordHash?: unknown }>(req);
   await requirePassword(hub, user, body.passwordHash);
-  const revoked = hub.store.revokeSessions(user.id);
+  hub.store.revokeSessions(user.id);
   // Everyone whose graph mentions the user: friends, request partners, people with a block.
   const former = new Set([
     ...hub.graph.peopleOf(user.id),
@@ -195,7 +198,7 @@ export async function deleteAccount(hub: Hub, req: Request): Promise<Response> {
   ]);
   hub.store.deleteUser(user.id);
   hub.graph.invalidate();
-  hub.closeSessions(revoked);
+  hub.closeUserSockets(user.id);
   hub.notifyGraphChanged([...former]);
   return json({ ok: true });
 }

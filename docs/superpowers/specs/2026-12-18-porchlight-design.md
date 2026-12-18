@@ -396,7 +396,7 @@ Errors use the shape `{error: {code, message}}` with the usual HTTP statuses.
 ### 6.8 WebSocket protocol (`/ws`, JSON text frames)
 
 **Client → server**
-- `{"t":"hello","v":1,"deviceId":"…","state":"active"|"idle","app":string|null,"idleSeconds":n}`
+- `{"t":"hello","v":1,"deviceId":"…","state":"active"|"idle","app":string|null,"idleSeconds":n,"appSeconds"?:n}`. `appSeconds` (optional, additive) is how long the app has been in front; the server uses it for `appSince` only when it has no earlier presence for that device, so a reconnect does not restart the timer.
 - `{"t":"update","state":…,"app":…,"idleSeconds":n}`
 - `{"t":"bye"}`
 - `ping` (bare text, auto-answered)
@@ -411,6 +411,7 @@ Errors use the shape `{error: {code, message}}` with the usual HTTP statuses.
 **Rules**
 - `now` lets the client correct for clock offset.
 - Durations are always computed by the viewer locally; the server never sends per-minute updates.
+- Close codes: 4000 upgrade required (terminal for the client), 4001 session revoked, 4002 stale, 4003 superseded by a newer socket of the same device, 4004 too many sockets for the user (oldest closed), 4005 no hello in time. A socket may send at most 20 hello/update messages per 10 s; the rest are dropped with `{"t":"error","code":"rate_limited"}`.
 - Protocol version `v`: the server rejects versions it doesn't know with `{"t":"error","code":"upgrade_required"}`, and the client then shows "Update required".
 
 ### 6.9 Data model (Hub SQLite)

@@ -10,6 +10,10 @@ import {
   FRIEND_REQUEST_LIMIT,
   FRIEND_REQUEST_WINDOW_MS,
   GRACE_MS,
+  HELLO_TIMEOUT_MS,
+  MAX_SOCKETS_PER_USER,
+  MSG_RATE_MAX,
+  MSG_RATE_WINDOW_MS,
   STALE_MS,
   SWEEP_MS,
 } from "./constants";
@@ -29,12 +33,19 @@ export interface Attachment {
   deviceId: string | null;
   presence: DevicePresence | null;
   lastMsgAt: number;
+  /** The server has closed this socket (bye, sweep, revoke, supersede): it no longer counts as presence. */
   clean: boolean;
+  /** Start of the current hello/update rate window, and how many messages it has seen. */
+  winStart: number;
+  winCount: number;
 }
 
 const CLOSE_UPGRADE_REQUIRED = 4000;
 const CLOSE_SESSION_REVOKED = 4001;
 const CLOSE_STALE = 4002;
+const CLOSE_SUPERSEDED = 4003;
+const CLOSE_TOO_MANY = 4004;
+const CLOSE_NO_HELLO = 4005;
 
 function send(ws: WebSocket, msg: ServerMsg): void {
   try {
@@ -119,13 +130,38 @@ export class Hub extends DurableObject<Env> {
     return this.clock();
   }
 
+  /**
+   * Closes a socket from the server side and takes it out of presence at once. A peer that
+   * has vanished never answers the close frame, so the socket may stay listed for a long
+   * time; `clean` keeps it from counting, and the late close event is ignored.
+   */
+  private retire(ws: WebSocket, att: Attachment, code: number, reason: string, now: number): void {
+    if (att.clean) return;
+    att.clean = true;
+    ws.serializeAttachment(att);
+    try {
+      ws.close(code, reason);
+    } catch {
+      // already closing
+    }
+    this.connectionGone(ws, att, now, false);
+  }
+
   /** Closes the sockets of revoked sessions (code 4001). */
   closeSessions(tokenHashes: string[]): void {
     const revoked = new Set(tokenHashes);
     if (revoked.size === 0) return;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null;
-      if (att && revoked.has(att.tokenHash)) ws.close(CLOSE_SESSION_REVOKED, "session revoked");
+      if (att && revoked.has(att.tokenHash)) this.retire(ws, att, CLOSE_SESSION_REVOKED, "session revoked", this.now());
+    }
+  }
+
+  /** Closes every socket of the user, whether or not its session row still exists (code 4001). */
+  closeUserSockets(userId: string): void {
+    for (const ws of this.ctx.getWebSockets(userId)) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (att) this.retire(ws, att, CLOSE_SESSION_REVOKED, "session revoked", this.now());
     }
   }
 
@@ -165,6 +201,7 @@ export class Hub extends DurableObject<Env> {
     for (const ws of sockets) {
       const att = ws.deserializeAttachment() as Attachment | null;
       if (!att?.presence) continue;
+      if (att.clean && ws !== include) continue; // closed by the server, only waiting for the peer
       // The same device on two sockets (a reconnect that outran the old close) counts once.
       const seen = latest.get(att.presence.deviceId);
       if (!seen || att.lastMsgAt >= seen.lastMsgAt) latest.set(att.presence.deviceId, att);
@@ -201,7 +238,7 @@ export class Hub extends DurableObject<Env> {
   private helloSockets(userId: string): WebSocket[] {
     return this.ctx.getWebSockets(userId).filter((ws) => {
       const att = ws.deserializeAttachment() as Attachment | null;
-      return att?.presence != null;
+      return att?.presence != null && !att.clean;
     });
   }
 
@@ -237,6 +274,19 @@ export class Hub extends DurableObject<Env> {
     }
     const now = this.now();
     att.lastMsgAt = now;
+    if (msg.t !== "bye") {
+      // A client sends a few of these per minute. Past the cap they are dropped, so one
+      // account cannot spend the shared Hub's time or flood its friends.
+      if (now - att.winStart >= MSG_RATE_WINDOW_MS) {
+        att.winStart = now;
+        att.winCount = 0;
+      }
+      if (++att.winCount > MSG_RATE_MAX) {
+        ws.serializeAttachment(att);
+        if (att.winCount === MSG_RATE_MAX + 1) send(ws, { t: "error", code: "rate_limited" });
+        return;
+      }
+    }
     ws.serializeAttachment(att);
 
     switch (msg.t) {
@@ -247,7 +297,28 @@ export class Hub extends DurableObject<Env> {
           return;
         }
         const before = this.mergedOf(att.userId);
-        const prev = att.deviceId === msg.deviceId ? att.presence : null;
+        // Another socket of the same device is an older connection of it (a reconnect that
+        // outran a half-open close): carry its timer over and retire it, so a later bye
+        // on this socket really ends the user's presence.
+        let prev = att.deviceId === msg.deviceId ? att.presence : null;
+        let newest = -1;
+        for (const other of this.ctx.getWebSockets(att.userId)) {
+          if (other === ws) continue;
+          const oa = other.deserializeAttachment() as Attachment | null;
+          if (!oa || oa.clean || oa.deviceId !== msg.deviceId) continue;
+          if (prev === null && oa.presence && oa.lastMsgAt > newest) {
+            prev = oa.presence;
+            newest = oa.lastMsgAt;
+          }
+          oa.clean = true;
+          oa.presence = null;
+          other.serializeAttachment(oa);
+          try {
+            other.close(CLOSE_SUPERSEDED, "superseded");
+          } catch {
+            // already closing
+          }
+        }
         att.deviceId = msg.deviceId;
         att.presence = applyUpdate(prev, msg, now);
         att.clean = false;
@@ -329,19 +400,14 @@ export class Hub extends DurableObject<Env> {
     const now = this.now();
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null;
-      if (!att) continue;
+      if (!att || att.clean) continue; // clean: already handled (bye, revoke or an earlier sweep)
+      if (att.presence === null && now - att.lastMsgAt > HELLO_TIMEOUT_MS) {
+        this.retire(ws, att, CLOSE_NO_HELLO, "no hello", now);
+        continue;
+      }
       const auto = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
       if (now - Math.max(att.lastMsgAt, auto) <= STALE_MS) continue;
-      if (att.clean) continue; // already handled (bye or an earlier sweep)
-      // Mark it handled first, so a late close/error event for this dead peer is ignored.
-      att.clean = true;
-      ws.serializeAttachment(att);
-      try {
-        ws.close(CLOSE_STALE, "stale");
-      } catch {
-        // already closing
-      }
-      this.connectionGone(ws, att, now, false);
+      this.retire(ws, att, CLOSE_STALE, "stale", now);
     }
     for (const row of this.store.duePendingOffline(now)) {
       this.store.clearPendingOffline(row.user_id);
@@ -358,6 +424,17 @@ export class Hub extends DurableObject<Env> {
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       throw new HttpError(426, "upgrade_required", "expected a WebSocket upgrade");
     }
+    // One user holds a handful of sockets at most; beyond that the oldest makes room.
+    const live: { ws: WebSocket; att: Attachment }[] = [];
+    for (const ws of this.ctx.getWebSockets(user.id)) {
+      const a = ws.deserializeAttachment() as Attachment | null;
+      if (a && !a.clean) live.push({ ws, att: a });
+    }
+    live.sort((x, y) => x.att.lastMsgAt - y.att.lastMsgAt);
+    while (live.length >= MAX_SOCKETS_PER_USER) {
+      const oldest = live.shift()!;
+      this.retire(oldest.ws, oldest.att, CLOSE_TOO_MANY, "too many connections", this.now());
+    }
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server, [user.id]);
@@ -368,6 +445,8 @@ export class Hub extends DurableObject<Env> {
       presence: null,
       lastMsgAt: this.now(),
       clean: false,
+      winStart: this.now(),
+      winCount: 0,
     };
     server.serializeAttachment(att);
     this.scheduleAlarm();

@@ -21,6 +21,8 @@ export interface Merged {
 }
 
 export const APP_NAME_MAX = 64;
+/** A claimed time-in-app is capped at a day: it only restores a timer across a reconnect. */
+const MAX_APP_SECONDS = 24 * 60 * 60;
 
 /** Trim, drop control characters and lone surrogates, cut to 64 code points; an empty name becomes null. */
 export function cleanApp(app: string | null): string | null {
@@ -31,11 +33,12 @@ export function cleanApp(app: string | null): string | null {
 
 export function applyUpdate(
   prev: DevicePresence | null,
-  msg: { deviceId: string; state: "active" | "idle"; app: string | null; idleSeconds: number },
+  msg: { deviceId: string; state: "active" | "idle"; app: string | null; idleSeconds: number; appSeconds?: number },
   now: number,
 ): DevicePresence {
   const app = cleanApp(msg.app);
-  const appSince = app === null ? null : prev && prev.app === app && prev.appSince !== null ? prev.appSince : now;
+  const claimed = msg.appSeconds === undefined ? now : now - Math.min(msg.appSeconds, MAX_APP_SECONDS) * 1000;
+  const appSince = app === null ? null : prev && prev.app === app && prev.appSince !== null ? prev.appSince : claimed;
   return {
     deviceId: msg.deviceId,
     state: msg.state,
