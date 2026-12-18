@@ -1,5 +1,11 @@
 # Porchlight
 
+See who's around. A tiny menu-bar app that shows your friends' status and the app they're in.
+
+**[porchlight-97z.pages.dev](https://porchlight-97z.pages.dev)**
+
+![Porchlight landing page](docs/landing.png)
+
 Porchlight is a small, open-source menu-bar app that shows which of your friends are online, what app they have in front, and how long they have been idle. Think of it as a porch light: a glance tells you who is around.
 
 It is made of two parts:
