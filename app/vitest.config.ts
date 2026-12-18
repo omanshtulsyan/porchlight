@@ -3,5 +3,10 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  test: { environment: "jsdom", include: ["ui/src/**/*.test.{ts,tsx}"], passWithNoTests: true },
+  test: {
+    environment: "jsdom",
+    include: ["ui/src/**/*.test.{ts,tsx}"],
+    setupFiles: ["ui/src/test-setup.ts"],
+    passWithNoTests: true,
+  },
 });
