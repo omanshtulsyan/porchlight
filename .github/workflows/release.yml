@@ -2,6 +2,9 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # Temporary: workflow_dispatch only exists once this file is on the default branch, so the
+    # branch push is how m3-windows is built before merge. Remove with the merge.
+    branches: ['m3-windows']
   workflow_dispatch:
 
 permissions:
@@ -59,7 +62,9 @@ jobs:
           path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
 
+  # Tag builds only: branch / manual runs keep their installers as workflow artifacts.
   draft-release:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [macos, windows]
     runs-on: ubuntu-latest
     steps:
@@ -72,5 +77,4 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then TAG="draft-${GITHUB_REF_NAME//\//-}-${GITHUB_RUN_NUMBER}"; fi
           gh release create "$TAG" --repo "$REPO" --draft --target "${GITHUB_SHA}" --title "Porchlight ${TAG}" --notes "Draft build from workflow run ${GITHUB_RUN_ID}. Not published." dist/*/*
