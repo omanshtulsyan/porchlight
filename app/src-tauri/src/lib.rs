@@ -116,6 +116,9 @@ pub fn run() {
                     if handle.state::<CoreHandle>().tx.send(CoreCmd::Flush(ack)).is_ok() {
                         let _ = done.recv_timeout(std::time::Duration::from_millis(1500));
                     }
+                    // ENDSESSION_CLOSEAPP (Restart Manager, an installer update) leaves the process
+                    // alive after the core loop has ended: exit it.
+                    handle.exit(0);
                 });
             }
             Ok(())

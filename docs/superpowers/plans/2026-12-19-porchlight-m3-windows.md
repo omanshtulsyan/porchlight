@@ -46,6 +46,7 @@ Implements the existing `Platform` trait (`detect/mod.rs`), selected with `#[cfg
 2. Sign up / sign in. Switch between Chrome, VS Code, Explorer: a friend sees the app within about 5 s.
 3. Lock (Win+L): friend sees idle within about 1 s. Unlock: active again.
 4. Sleep and wake: offline at once, online after wake.
+   Also close the lid on a Modern Standby laptop (no classic suspend broadcast): friend sees offline, and online again on lid open.
 5. Fullscreen video / a game: stays active past the idle threshold. Leave the PC untouched with nothing fullscreen: idle.
 6. Quit from the tray and sign out of Windows: friend sees offline at once.
 7. Start at login on, reboot: app starts in the tray.

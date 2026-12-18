@@ -101,9 +101,18 @@ fn load_with(vault: Option<&dyn Vault>, dir: &Path) -> Option<Session> {
     if let Some(v) = vault {
         if s.token.is_empty() {
             // The token is not in the file: it is in the vault, or the session is gone.
-            s.token = v.get(&credential_user(&s.server, &s.username)).ok().flatten().filter(|t| !t.is_empty())?;
+            s.token = match v.get(&credential_user(&s.server, &s.username)) {
+                Ok(t) => t.filter(|t| !t.is_empty())?,
+                Err(e) => {
+                    eprintln!("[session] could not read the stored credential: {e}");
+                    return None;
+                }
+            };
+        } else if let Err(e) = save_with(Some(v), dir, &s) {
+            // A token left in the file by an older build: move it into the vault and rewrite the
+            // file without it. If that fails the session still works; it is retried next launch.
+            eprintln!("[session] could not move the token into the credential vault: {e}");
         }
-        // A token still in the file (written before the vault was used) is accepted as is.
     }
     Some(s)
 }
@@ -122,16 +131,21 @@ fn save_with(vault: Option<&dyn Vault>, dir: &Path, s: &Session) -> io::Result<(
 }
 
 fn clear_with(vault: Option<&dyn Vault>, dir: &Path) -> io::Result<()> {
-    if let Some(v) = vault {
+    // Delete the credential first but never let its failure keep session.json: a leftover file
+    // would sign the user straight back in. The file always goes; the credential error follows.
+    let credential = match vault {
         // Read the file raw: the credential's key comes from its server and username.
-        if let Some(s) = fs::read_to_string(dir.join(FILE)).ok().and_then(|t| serde_json::from_str::<Session>(&t).ok()) {
-            v.delete(&credential_user(&s.server, &s.username)).map_err(io::Error::other)?;
-        }
-    }
-    match fs::remove_file(dir.join(FILE)) {
+        Some(v) => fs::read_to_string(dir.join(FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Session>(&t).ok())
+            .map_or(Ok(()), |s| v.delete(&credential_user(&s.server, &s.username))),
+        None => Ok(()),
+    };
+    let file = match fs::remove_file(dir.join(FILE)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
-    }
+    };
+    credential.map_err(io::Error::other).and(file)
 }
 
 /// Write `bytes` to `path` via a sibling temp file and rename. When `private`,
@@ -267,5 +281,55 @@ mod tests {
         clear(d.path()).unwrap();
         assert_eq!(load(d.path()), None);
         clear(d.path()).unwrap();
+    }
+
+    struct BrokenVault;
+    impl Vault for BrokenVault {
+        fn put(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("locked".into())
+        }
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("locked".into())
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            Err("locked".into())
+        }
+    }
+
+    #[test]
+    fn clear_removes_the_file_even_when_the_vault_delete_fails() {
+        let d = tempfile::tempdir().unwrap();
+        save_with(None, d.path(), &sample()).unwrap();
+        let err = clear_with(Some(&BrokenVault), d.path()).unwrap_err();
+        assert!(err.to_string().contains("locked"), "credential error is returned: {err}");
+        assert!(!d.path().join(FILE).exists(), "session.json must be gone");
+    }
+
+    #[test]
+    fn legacy_file_token_is_migrated_into_the_vault() {
+        let d = tempfile::tempdir().unwrap();
+        let v = MemVault::default();
+        save_with(None, d.path(), &sample()).unwrap(); // older build: token in the file
+        assert_eq!(load_with(Some(&v), d.path()), Some(sample()));
+        let raw = fs::read_to_string(d.path().join(FILE)).unwrap();
+        assert!(!raw.contains("\"tok\""), "token still in session.json: {raw}");
+        assert_eq!(v.get("127.0.0.1:8787/rahul").unwrap().as_deref(), Some("tok"));
+        assert_eq!(load_with(Some(&v), d.path()), Some(sample()), "loads from the vault now");
+    }
+
+    #[test]
+    fn failed_migration_keeps_the_file_token_and_the_session() {
+        let d = tempfile::tempdir().unwrap();
+        save_with(None, d.path(), &sample()).unwrap();
+        assert_eq!(load_with(Some(&BrokenVault), d.path()), Some(sample()));
+        assert!(fs::read_to_string(d.path().join(FILE)).unwrap().contains("\"tok\""));
+    }
+
+    #[test]
+    fn vault_read_error_is_signed_out_not_a_panic() {
+        let d = tempfile::tempdir().unwrap();
+        let v = MemVault::default();
+        save_with(Some(&v), d.path(), &sample()).unwrap();
+        assert_eq!(load_with(Some(&BrokenVault), d.path()), None);
     }
 }
