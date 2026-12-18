@@ -1,4 +1,5 @@
 mod api;
+mod commands;
 mod constants;
 mod core;
 pub mod detect;
@@ -10,14 +11,8 @@ mod session;
 mod settings;
 mod tray;
 mod tray_model;
+mod window;
 mod ws;
-
-/// Stub until the dashboard window lands (Task 13 replaces this module with `window.rs`).
-mod window {
-    pub fn open_dashboard(_app: &tauri::AppHandle, route: &str) {
-        eprintln!("[window] open dashboard {route} (not implemented yet)");
-    }
-}
 
 use crate::core::{CoreCmd, CoreHandle};
 use crate::settings::LocalSettings;
@@ -88,7 +83,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| window::open_dashboard(app, "#/people")))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -113,6 +108,33 @@ pub fn run() {
             app.manage(core);
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::check_server,
+            commands::sign_up,
+            commands::log_in,
+            commands::log_out,
+            commands::recover,
+            commands::change_password,
+            commands::regen_recovery_code,
+            commands::delete_account,
+            commands::send_friend_request,
+            commands::accept_request,
+            commands::decline_request,
+            commands::remove_friend,
+            commands::block_user,
+            commands::unblock_user,
+            commands::set_visibility,
+            commands::set_invisible,
+            commands::set_default_visibility,
+            commands::set_display_name,
+            commands::get_local_settings,
+            commands::update_local_settings,
+            commands::clear_recent_apps,
+            commands::get_autostart,
+            commands::set_autostart,
+            commands::close_dashboard,
+        ])
         .build(tauri::generate_context!())
         .expect("error while building Porchlight");
 

@@ -3,5 +3,11 @@
   "identifier": "default",
   "description": "Capabilities for the dashboard window",
   "windows": ["dashboard"],
-  "permissions": ["core:default", "autostart:default"]
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
+  ]
 }

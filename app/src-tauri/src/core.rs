@@ -23,8 +23,7 @@ use tokio::time::{interval_at, sleep, timeout, Instant};
 const RERENDER_SECS: u64 = 60;
 const QUIT_GRACE_MS: u64 = 500;
 
-/// `SignedIn`, `SignedOut` and `RefreshGraph` are sent by the dashboard commands (Task 13).
-#[allow(dead_code)]
+/// Sent by the tray, the dashboard commands and the app lifecycle.
 pub enum CoreCmd {
     SignedIn(Session),
     SignedOut,
