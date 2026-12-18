@@ -1,5 +1,7 @@
 #![allow(dead_code)] // consumed by later tasks (core, commands)
-//! The signed-in session, stored as `session.json` (mode 0600) in the app data dir.
+//! The signed-in session, stored as `session.json` in the app data dir. On macOS the file is
+//! mode 0600 and holds the token. On Windows the token lives in Credential Manager (service
+//! `porchlight`, user `<server host>/<username>`) and the file keeps only the non-secret fields.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -16,21 +18,116 @@ pub struct Session {
     pub token: String,
 }
 
+/// Where the secret token is kept when it is not in `session.json`.
+pub(crate) trait Vault {
+    fn put(&self, key: &str, token: &str) -> Result<(), String>;
+    /// `Ok(None)` when there is no such credential.
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    /// A missing credential is not an error.
+    fn delete(&self, key: &str) -> Result<(), String>;
+}
+
+/// Host (and port) of a server URL, lowercase: `https://Porchlight.example.dev/x` -> `porchlight.example.dev`.
+pub(crate) fn server_host(url: &str) -> String {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    host.to_lowercase()
+}
+
+/// Credential user name: `<server host>/<username>`.
+pub(crate) fn credential_user(server: &str, username: &str) -> String {
+    format!("{}/{}", server_host(server), username.to_lowercase())
+}
+
+#[cfg(windows)]
+struct CredentialManager;
+
+#[cfg(windows)]
+impl CredentialManager {
+    fn entry(key: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new("porchlight", key).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(windows)]
+impl Vault for CredentialManager {
+    fn put(&self, key: &str, token: &str) -> Result<(), String> {
+        Self::entry(key)?.set_password(token).map_err(|e| e.to_string())
+    }
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        match Self::entry(key)?.get_password() {
+            Ok(t) => Ok(Some(t)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        match Self::entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn vault() -> Option<&'static dyn Vault> {
+    Some(&CredentialManager)
+}
+
+#[cfg(not(windows))]
+fn vault() -> Option<&'static dyn Vault> {
+    None
+}
+
 /// Returns `None` when the file is missing or unreadable as a session.
 pub fn load(dir: &Path) -> Option<Session> {
-    let text = fs::read_to_string(dir.join(FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+    load_with(vault(), dir)
 }
 
 /// Atomic write (temp file + rename), readable only by the owner.
 pub fn save(dir: &Path, s: &Session) -> io::Result<()> {
+    save_with(vault(), dir, s)
+}
+
+/// Removes the session file (and the stored credential); a missing file is not an error.
+pub fn clear(dir: &Path) -> io::Result<()> {
+    clear_with(vault(), dir)
+}
+
+fn load_with(vault: Option<&dyn Vault>, dir: &Path) -> Option<Session> {
+    let text = fs::read_to_string(dir.join(FILE)).ok()?;
+    let mut s: Session = serde_json::from_str(&text).ok()?;
+    if let Some(v) = vault {
+        if s.token.is_empty() {
+            // The token is not in the file: it is in the vault, or the session is gone.
+            s.token = v.get(&credential_user(&s.server, &s.username)).ok().flatten().filter(|t| !t.is_empty())?;
+        }
+        // A token still in the file (written before the vault was used) is accepted as is.
+    }
+    Some(s)
+}
+
+fn save_with(vault: Option<&dyn Vault>, dir: &Path, s: &Session) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let json = serde_json::to_vec_pretty(s).map_err(io::Error::other)?;
+    let on_disk = match vault {
+        Some(v) => {
+            v.put(&credential_user(&s.server, &s.username), &s.token).map_err(io::Error::other)?;
+            Session { token: String::new(), ..s.clone() }
+        }
+        None => s.clone(),
+    };
+    let json = serde_json::to_vec_pretty(&on_disk).map_err(io::Error::other)?;
     atomic_write(&dir.join(FILE), &json, true)
 }
 
-/// Removes the session file; a missing file is not an error.
-pub fn clear(dir: &Path) -> io::Result<()> {
+fn clear_with(vault: Option<&dyn Vault>, dir: &Path) -> io::Result<()> {
+    if let Some(v) = vault {
+        // Read the file raw: the credential's key comes from its server and username.
+        if let Some(s) = fs::read_to_string(dir.join(FILE)).ok().and_then(|t| serde_json::from_str::<Session>(&t).ok()) {
+            v.delete(&credential_user(&s.server, &s.username)).map_err(io::Error::other)?;
+        }
+    }
     match fs::remove_file(dir.join(FILE)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -69,6 +166,67 @@ mod tests {
             user_id: "01HX".into(),
             token: "tok".into(),
         }
+    }
+
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct MemVault(RefCell<HashMap<String, String>>);
+    impl Vault for MemVault {
+        fn put(&self, key: &str, token: &str) -> Result<(), String> {
+            self.0.borrow_mut().insert(key.into(), token.into());
+            Ok(())
+        }
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            Ok(self.0.borrow().get(key).cloned())
+        }
+        fn delete(&self, key: &str) -> Result<(), String> {
+            self.0.borrow_mut().remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn credential_key_format() {
+        assert_eq!(server_host("https://Porchlight.Example.workers.dev/api/x"), "porchlight.example.workers.dev");
+        assert_eq!(server_host("http://127.0.0.1:8787"), "127.0.0.1:8787");
+        assert_eq!(server_host("http://user:pw@host.example:9/a?b#c"), "host.example:9");
+        assert_eq!(server_host("host.example"), "host.example");
+        assert_eq!(credential_user("https://porchlight.example.dev", "Rahul"), "porchlight.example.dev/rahul");
+    }
+
+    #[test]
+    fn with_a_vault_the_file_holds_no_token() {
+        let d = tempfile::tempdir().unwrap();
+        let v = MemVault::default();
+        save_with(Some(&v), d.path(), &sample()).unwrap();
+        let raw = fs::read_to_string(d.path().join(FILE)).unwrap();
+        assert!(!raw.contains("\"tok\""), "token leaked into session.json: {raw}");
+        assert_eq!(v.get("127.0.0.1:8787/rahul").unwrap().as_deref(), Some("tok"));
+        assert_eq!(load_with(Some(&v), d.path()), Some(sample()));
+    }
+
+    #[test]
+    fn missing_credential_means_signed_out_and_legacy_file_token_still_loads() {
+        let d = tempfile::tempdir().unwrap();
+        let v = MemVault::default();
+        save_with(Some(&v), d.path(), &sample()).unwrap();
+        v.delete("127.0.0.1:8787/rahul").unwrap();
+        assert_eq!(load_with(Some(&v), d.path()), None);
+        save_with(None, d.path(), &sample()).unwrap(); // token in the file
+        assert_eq!(load_with(Some(&v), d.path()), Some(sample()));
+    }
+
+    #[test]
+    fn clear_deletes_the_credential_too() {
+        let d = tempfile::tempdir().unwrap();
+        let v = MemVault::default();
+        save_with(Some(&v), d.path(), &sample()).unwrap();
+        clear_with(Some(&v), d.path()).unwrap();
+        assert!(v.0.borrow().is_empty());
+        assert_eq!(load_with(Some(&v), d.path()), None);
+        clear_with(Some(&v), d.path()).unwrap();
     }
 
     #[cfg(unix)]

@@ -109,6 +109,7 @@ struct Shown {
     handles: HashMap<String, Handle>,
     icon: Option<TrayIcon>,
     title: Option<Option<String>>,
+    tooltip: Option<String>,
 }
 
 pub struct Tray {
@@ -117,6 +118,18 @@ pub struct Tray {
     shown: Mutex<Shown>,
 }
 
+#[cfg(windows)]
+fn icon_image(i: TrayIcon) -> tauri::Result<Image<'static>> {
+    // Coloured 32x32 variants; Windows has no template icons.
+    let bytes: &[u8] = match i {
+        TrayIcon::Online => include_bytes!("../icons/tray-online-win.png"),
+        TrayIcon::Invisible => include_bytes!("../icons/tray-invisible-win.png"),
+        TrayIcon::Paused => include_bytes!("../icons/tray-paused-win.png"),
+    };
+    Image::from_bytes(bytes).map(|i| i.to_owned())
+}
+
+#[cfg(not(windows))]
 fn icon_image(i: TrayIcon) -> tauri::Result<Image<'static>> {
     let bytes: &[u8] = match i {
         TrayIcon::Online => include_bytes!("../icons/tray-online.png"),
@@ -133,6 +146,7 @@ impl Tray {
         let icon = TrayIconBuilder::with_id("main")
             .icon_templated(icon_image(TrayIcon::Online)?)
             .menu(&menu)
+            .show_menu_on_left_click(true)
             .on_menu_event(move |_app, event| {
                 if let Some(action) = action_for(event.id().as_ref()) {
                     on(action);
@@ -142,7 +156,7 @@ impl Tray {
         Ok(Tray {
             app: app.clone(),
             icon,
-            shown: Mutex::new(Shown { ids: Vec::new(), handles: HashMap::new(), icon: None, title: None }),
+            shown: Mutex::new(Shown { ids: Vec::new(), handles: HashMap::new(), icon: None, title: None, tooltip: None }),
         })
     }
 
@@ -171,6 +185,13 @@ impl Tray {
             self.icon.set_title(m.title.as_deref())?;
             shown.title = Some(m.title.clone());
         }
+        #[cfg(windows)]
+        if shown.tooltip.as_deref() != Some(m.tooltip.as_str()) {
+            self.icon.set_tooltip(Some(m.tooltip.as_str()))?;
+            shown.tooltip = Some(m.tooltip.clone());
+        }
+        #[cfg(not(windows))]
+        let _ = &mut shown.tooltip; // the tooltip is a Windows feature; macOS shows the count as the title
         Ok(())
     }
 }
@@ -243,6 +264,7 @@ mod tests {
         MenuModel {
             header: "You — Online".into(),
             title: None,
+            tooltip: String::new(),
             icon: TrayIcon::Online,
             sections: vec![Section { title: "Friends".into(), rows, more, offline }],
             share_on: true,

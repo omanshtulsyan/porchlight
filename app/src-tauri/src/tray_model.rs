@@ -174,6 +174,8 @@ pub struct Section {
 pub struct MenuModel {
     pub header: String,
     pub title: Option<String>,
+    /// Hover text (shown on Windows): "Porchlight — 3 friends online".
+    pub tooltip: String,
     pub icon: TrayIcon,
     pub sections: Vec<Section>,
     pub share_on: bool,
@@ -193,6 +195,20 @@ fn row(p: &PersonUi, now: u64) -> Row {
     Row {
         id: p.user.id.clone(),
         label: format!("{} {} — {}", glyph(p.presence.state), p.presence.display_name, status_line(&p.presence, now)),
+    }
+}
+
+/// Tray tooltip: the live friend count while connected, otherwise the reason there is none.
+pub fn tooltip(s: &UiState, live_count: usize) -> String {
+    if !s.signed_in {
+        return "Porchlight — not signed in".to_string();
+    }
+    match s.connection {
+        Connection::SignedOut => "Porchlight — not signed in".to_string(),
+        Connection::UpdateRequired => "Porchlight — update required".to_string(),
+        Connection::Connecting | Connection::Offline => "Porchlight — offline".to_string(),
+        Connection::Online if live_count == 1 => "Porchlight — 1 friend online".to_string(),
+        Connection::Online => format!("Porchlight — {live_count} friends online"),
     }
 }
 
@@ -223,6 +239,7 @@ pub fn menu_model(s: &UiState) -> MenuModel {
     MenuModel {
         header: header(s),
         title: (live_count > 0).then(|| live_count.to_string()),
+        tooltip: tooltip(s, live_count),
         icon,
         sections: vec![Section {
             title: "Friends".to_string(),
@@ -305,6 +322,23 @@ mod tests {
 
     fn own(state: DeviceState, app: Option<&str>, paused: bool, invisible: bool) -> UiState {
         UiState { own: OwnUi { state, app: app.map(String::from), paused, invisible }, ..base() }
+    }
+
+    #[test]
+    fn tooltips() {
+        let mut s = state_with(&[("a", "VS Code"), ("b", "idle"), ("c", "offline")]);
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — 2 friends online");
+        s.people.truncate(1);
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — 1 friend online");
+        s.people.clear();
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — 0 friends online");
+        s.connection = Connection::Offline;
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — offline");
+        s.connection = Connection::Connecting;
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — offline");
+        s.connection = Connection::UpdateRequired;
+        assert_eq!(menu_model(&s).tooltip, "Porchlight — update required");
+        assert_eq!(menu_model(&UiState::signed_out("http://x".into())).tooltip, "Porchlight — not signed in");
     }
 
     #[test]

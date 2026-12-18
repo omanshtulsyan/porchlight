@@ -106,6 +106,18 @@ pub fn run() {
             // `setup` runs on the main thread, which the platform's `start` requires.
             let core = core::start(app.handle().clone(), detect::platform(), settings, session);
             app.manage(core);
+
+            // Windows logoff / shutdown (WM_ENDSESSION): send `bye` before the process is ended.
+            #[cfg(windows)]
+            {
+                let handle = app.handle().clone();
+                detect::set_session_end_hook(move || {
+                    let (ack, done) = std::sync::mpsc::channel();
+                    if handle.state::<CoreHandle>().tx.send(CoreCmd::Flush(ack)).is_ok() {
+                        let _ = done.recv_timeout(std::time::Duration::from_millis(1500));
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
