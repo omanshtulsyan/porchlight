@@ -49,3 +49,5 @@ Tests below are pure-logic unit tests that run on every OS (macOS locally, plus 
 8. **`RegisterClassW` / `SetWinEventHook`** results are checked and logged with `eprintln!`; `RegisterPowerSettingNotification` failure too.
 9. **Workflows**: `permissions: contents: read` at the top of `ci.yml` and `release.yml`; `contents: write` only on `draft-release`. All third-party actions are pinned by commit SHA with a version comment (`dtolnay/rust-toolchain` also gets `toolchain: stable`, since the action picks the toolchain from its ref). The temporary `m3-windows` push trigger stays.
 
+
+CI evidence: CI run `50385289456` all green (server, app macos, app windows: cargo test + clippy `-D warnings`). Release run `50385289383` green on macos and windows; artifacts `porchlight-windows` (setup.exe, 3.4 MB) and `porchlight-macos`; draft-release skipped (branch push).
