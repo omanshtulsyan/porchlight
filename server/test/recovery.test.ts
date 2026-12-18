@@ -17,6 +17,7 @@ describe("recovery, password change, deletion", () => {
     expect(r.status).toBe(200);
     const rb = await body(r);
     expect(rb.recoveryCode).not.toBe(a.recoveryCode);
+    expect(rb.user).toEqual(a.user); // the client needs no second request to learn who it is
     expect(rb.recoveryCode).toMatch(/^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}$/);
     expect((await api("/v1/me", bearer(a.token))).status).toBe(401); // old session revoked
     expect((await api("/v1/me", bearer(rb.token))).status).toBe(200);

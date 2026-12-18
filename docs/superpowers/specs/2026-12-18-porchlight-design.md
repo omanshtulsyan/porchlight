@@ -358,7 +358,7 @@ There is no in-app report button in v1, because nobody would be reviewing the re
 - `POST /signup` `{username, passwordHash}` → `{token, recoveryCode, user}`
 - `POST /login` `{username, passwordHash, deviceName}` → `{token, user}`
 - `POST /logout`
-- `POST /recover` `{username, recoveryCode, newPasswordHash}` → `{token, recoveryCode}`
+- `POST /recover` `{username, recoveryCode, newPasswordHash}` → `{token, recoveryCode, user}`
 - `POST /password` `{oldHash, newHash}`
 - `POST /recovery-code` `{passwordHash}` → `{recoveryCode}`
 - `DELETE /me` `{passwordHash}`

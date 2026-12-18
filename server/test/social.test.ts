@@ -145,7 +145,8 @@ describe("blocks", () => {
     expect((await graph(a)).blocks).toEqual([c.user]);
     expect(await (await req(c, a.user.username)).json()).toEqual({ status: "sent" }); // silent
     expect((await graph(a)).incoming).toEqual([]);
-    expect((await graph(c)).outgoing).toEqual([]);
+    // The blocked sender sees an ordinary pending request, so nothing reveals the block.
+    expect((await graph(c)).outgoing.map((r: any) => r.user.id)).toEqual([a.user.id]);
     const blocked = await req(a, c.user.username);
     expect(blocked.status).toBe(409);
     expect(((await blocked.json()) as any).error.code).toBe("blocked_by_you");
@@ -179,6 +180,24 @@ describe("blocks", () => {
     expect((await graph(a)).incoming.map((r: any) => r.user.id)).toEqual([c.user.id]);
   });
 
+  it("keeps a silent block invisible to the sender and inert for the blocker", async () => {
+    const [a, c] = [await signup(), await signup()];
+    await post("/v1/blocks", { userId: c.user.id }, a.token);
+    const { calls } = await recordHooks(() => req(c, a.user.username));
+    expect(calls).toEqual([["graph", [c.user.id]]]); // the blocker is not notified
+    expect((await graph(c)).outgoing).toHaveLength(1);
+    expect((await graph(a)).incoming).toEqual([]);
+    const id = (await graph(c)).outgoing[0].id;
+    expect((await post(`/v1/friends/requests/${id}/accept`, {}, a.token)).status).toBe(404);
+    // asking again changes nothing, and the pending row never turns into a friendship
+    expect(await (await req(c, a.user.username)).json()).toEqual({ status: "sent" });
+    expect((await graph(c)).outgoing).toHaveLength(1);
+    // unblocking drops the leftover so it cannot pop up in the blocker's inbox
+    await del(`/v1/blocks/${c.user.id}`, {}, a.token);
+    expect((await graph(a)).incoming).toEqual([]);
+    expect((await graph(c)).outgoing).toEqual([]);
+  });
+
   it("validates the target", async () => {
     const a = await signup();
     expect((await post("/v1/blocks", { userId: a.user.id }, a.token)).status).toBe(400);
@@ -193,7 +212,7 @@ describe("visibility", () => {
     await befriend(a, b);
     expect((await put(`/v1/visibility/${b.user.id}`, { level: "status" }, a.token)).status).toBe(200);
     expect((await graph(a)).visibility).toEqual({ [b.user.id]: "status" });
-    expect((await graph(b)).visibility).toEqual({});
+    expect((await graph(b)).visibility).toEqual({ [a.user.id]: "full" }); // fixed at the default when the friendship formed
     expect((await put(`/v1/visibility/${b.user.id}`, { level: "nope" }, a.token)).status).toBe(400);
     expect((await put(`/v1/visibility/${c.user.id}`, { level: "full" }, a.token)).status).toBe(404);
     await put(`/v1/visibility/${b.user.id}`, { level: "full" }, a.token);
@@ -329,6 +348,32 @@ describe("account deletion cascade", () => {
   });
 });
 
+describe("default visibility", () => {
+  it("only applies to people added after the change", async () => {
+    const [a, b, c] = [await signup(), await signup(), await signup()];
+    await put("/v1/settings", { defaultVisibility: "status" }, a.token);
+    await befriend(a, b); // added while the default is "status"
+    await put("/v1/settings", { defaultVisibility: "full" }, a.token);
+    await befriend(a, c); // added while the default is "full"
+    const g = await graph(a);
+    expect(g.visibility[b.user.id]).toBe("status");
+    expect(g.visibility[c.user.id]).toBe("full");
+    await runInDurableObject(hub(), (h: Hub) => {
+      expect(h.graph.level(a.user.id, b.user.id)).toBe("status");
+      expect(h.graph.level(a.user.id, c.user.id)).toBe("full");
+    });
+  });
+
+  it("does not overwrite a level the owner already chose for that person", async () => {
+    const [a, b] = [await signup(), await signup()];
+    await befriend(a, b);
+    await put(`/v1/visibility/${b.user.id}`, { level: "hidden" }, a.token);
+    await del(`/v1/friends/${b.user.id}`, {}, a.token);
+    await befriend(a, b);
+    expect((await graph(a)).visibility[b.user.id]).toBe("hidden");
+  });
+});
+
 describe("ViewerGraph", () => {
   it("derives people and levels and caches until invalidated", async () => {
     const [a, b] = [await signup(), await signup()];
@@ -336,6 +381,10 @@ describe("ViewerGraph", () => {
     await runInDurableObject(hub(), (h: Hub) => {
       const g = h.graph;
       expect([...g.peopleOf(a.user.id)]).toEqual([b.user.id]);
+      expect(g.level(a.user.id, b.user.id)).toBe("full");
+      // the fallback to the owner's default still covers a friend with no explicit row
+      (h.store as any).sql.exec("DELETE FROM visibility WHERE owner_id = ?", a.user.id);
+      g.invalidate();
       expect(g.level(a.user.id, b.user.id)).toBe("full");
       // a raw write bypasses invalidate(), so the cached value must survive...
       (h.store as any).sql.exec(

@@ -159,7 +159,7 @@ export async function recover(hub: Hub, req: Request): Promise<Response> {
   const recoveryCode = await rotateRecoveryCode(hub, user.id);
   hub.closeSessions(hub.store.revokeSessions(user.id));
   const token = await issueSession(hub, user.id, null);
-  return json({ token, recoveryCode });
+  return json({ token, recoveryCode, user: publicUser(user) });
 }
 
 export async function changePassword(hub: Hub, req: Request): Promise<Response> {

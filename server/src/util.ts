@@ -52,11 +52,38 @@ export function newId(): string {
   return time + lastRand.map((n) => CROCKFORD[n]).join("");
 }
 
-export async function readJson<T>(req: Request, maxBytes = 8192): Promise<T> {
-  const text = await req.text();
-  if (new TextEncoder().encode(text).length > maxBytes) {
-    throw new HttpError(400, "invalid_input", "body too large");
+export const MAX_BODY_BYTES = 8192;
+
+/** Reads at most maxBytes of the body, counting as it goes, so a huge or chunked body is never buffered whole. */
+async function readBounded(req: Request, maxBytes: number): Promise<string> {
+  const tooLarge = () => new HttpError(413, "payload_too_large", "body too large");
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(value);
   }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
+export async function readJson<T>(req: Request, maxBytes = MAX_BODY_BYTES): Promise<T> {
+  const text = await readBounded(req, maxBytes);
   try {
     const v = JSON.parse(text);
     if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error();

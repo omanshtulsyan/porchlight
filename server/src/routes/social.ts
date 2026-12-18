@@ -29,6 +29,9 @@ function makeFriends(hub: Hub, me: UserRow, other: UserRow): UserRow {
   }
   hub.store.deleteRequestsBetween(me.id, other.id);
   hub.store.addFriendship(me.id, other.id, hub.now());
+  // Fix each side's level now, so a later change of the default only reaches people added after it.
+  hub.store.initVisibility(me.id, other.id, me.default_visibility);
+  hub.store.initVisibility(other.id, me.id, other.default_visibility);
   hub.graph.invalidate();
   hub.notifyGraphChanged([me.id, other.id]);
   return other;
@@ -37,7 +40,8 @@ function makeFriends(hub: Hub, me: UserRow, other: UserRow): UserRow {
 /** The request, if it is addressed to the signed-in user. Anyone else gets 404. */
 function incomingRequest(hub: Hub, me: UserRow, id: string): FriendRequestRow {
   const r = hub.store.requestById(id);
-  if (!r || r.to_id !== me.id) throw new HttpError(404, "not_found", "no such request");
+  // A request from someone the user blocked is only a shadow for its sender.
+  if (!r || r.to_id !== me.id || hub.store.hasBlock(me.id, r.from_id)) throw new HttpError(404, "not_found", "no such request");
   return r;
 }
 
@@ -57,7 +61,10 @@ export async function getGraph(hub: Hub, req: Request): Promise<Response> {
     me: publicUser(user),
     settings: settingsOf(user),
     friends: store.friends(user.id).map(publicUser),
-    incoming: store.incomingRequests(user.id).flatMap((r) => request(r, r.from_id)),
+    incoming: store
+      .incomingRequests(user.id)
+      .filter((r) => !store.hasBlock(user.id, r.from_id))
+      .flatMap((r) => request(r, r.from_id)),
     outgoing: store.outgoingRequests(user.id).flatMap((r) => request(r, r.to_id)),
     groups: [],
     blocks: store.blockedByUser(user.id).map(publicUser),
@@ -80,19 +87,21 @@ export async function sendRequest(hub: Hub, req: Request): Promise<Response> {
   if (hub.store.hasBlock(user.id, target.id)) {
     throw new HttpError(409, "blocked_by_you", "you blocked this user");
   }
-  // Silent: the sender must not learn that they were blocked.
-  if (hub.store.hasBlock(target.id, user.id)) return json({ status: "sent" });
+  // Silent: the sender must not learn that they were blocked. They get the same pending
+  // request any other sender gets, but it stays hidden from the blocker (see getGraph,
+  // incomingRequest) and is removed when the block lifts.
+  const shadow = hub.store.hasBlock(target.id, user.id);
   if (hub.store.areFriends(user.id, target.id)) {
     throw new HttpError(409, "already_friends", "already friends");
   }
   // They already asked us: asking back is accepting.
-  if (hub.store.requestBetween(target.id, user.id)) {
+  if (!shadow && hub.store.requestBetween(target.id, user.id)) {
     return json({ status: "accepted", friend: publicUser(makeFriends(hub, user, target)) });
   }
   if (!hub.store.requestBetween(user.id, target.id)) {
     hub.store.createRequest({ id: newId(), fromId: user.id, toId: target.id, now: hub.now() });
     hub.graph.invalidate();
-    hub.notifyGraphChanged([user.id, target.id]);
+    hub.notifyGraphChanged(shadow ? [user.id] : [user.id, target.id]);
   }
   return json({ status: "sent" });
 }
@@ -138,6 +147,7 @@ export async function block(hub: Hub, req: Request): Promise<Response> {
 export async function unblock(hub: Hub, req: Request, userId: string): Promise<Response> {
   const { user } = await hub.authenticate(req);
   hub.store.removeBlock(user.id, userId);
+  hub.store.deleteRequestsBetween(user.id, userId); // shadow requests sent while blocked
   hub.graph.invalidate();
   hub.notifyGraphChanged([user.id, userId]);
   return json({ ok: true });

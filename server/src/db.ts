@@ -379,6 +379,16 @@ export class Store {
     );
   }
 
+  /** Records a level only if the owner has no explicit one for that viewer yet. */
+  initVisibility(ownerId: string, viewerId: string, level: VisibilityLevel) {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO visibility (owner_id, viewer_id, level) VALUES (?, ?, ?)",
+      ownerId,
+      viewerId,
+      level,
+    );
+  }
+
   setInvisible(userId: string, invisible: boolean, since: number | null) {
     this.sql.exec(
       "UPDATE users SET invisible = ?, invisible_since = ? WHERE id = ?",
