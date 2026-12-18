@@ -139,12 +139,16 @@ pub fn run() {
         .expect("error while building Porchlight");
 
     app.run(|app, event| match event {
-        // Keep running with no windows. A user quit (Cmd-Q, Apple event, logout) arrives
-        // with no code: hold it and route it through the core so `bye` goes out first;
-        // the core then calls app.exit(0), which passes here.
+        // Keep running with no windows. Closing the dashboard also lands here (the last
+        // window went), and that must only keep the tray app alive. A user quit (Cmd-Q,
+        // Apple event, logout) has no such window close before it: hold it and route it
+        // through the core so `bye` goes out first; the core then calls app.exit(0),
+        // which arrives with a code and passes.
         RunEvent::ExitRequested { code: None, api, .. } => {
             api.prevent_exit();
-            let _ = app.state::<CoreHandle>().tx.send(CoreCmd::Quit);
+            if !window::exit_caused_by_dashboard_close() {
+                let _ = app.state::<CoreHandle>().tx.send(CoreCmd::Quit);
+            }
         }
         // Last chance if the system ends the process anyway: flush `bye` and wait for it.
         RunEvent::Exit => {

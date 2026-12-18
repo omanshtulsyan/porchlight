@@ -6,6 +6,24 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 pub const LABEL: &str = "dashboard";
 
+/// How long after the dashboard is destroyed an exit request still counts as the
+/// side effect of that close (the runtime asks to exit when the last window goes).
+const CLOSE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+static LAST_DESTROYED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// True if `destroyed` is within `CLOSE_WINDOW` of `now`.
+fn is_recent(destroyed: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    destroyed.is_some_and(|t| now.saturating_duration_since(t) <= CLOSE_WINDOW)
+}
+
+/// Whether an exit request that arrives now was caused by the dashboard closing (so the
+/// tray app must stay alive) rather than by a real quit. Consumes the mark.
+pub fn exit_caused_by_dashboard_close() -> bool {
+    let mut last = LAST_DESTROYED.lock().unwrap_or_else(|e| e.into_inner());
+    is_recent(last.take(), std::time::Instant::now())
+}
+
 /// Show the dashboard at `route` (e.g. `"#/people"`). An existing window is shown,
 /// focused and told to navigate; otherwise a new one is created. Safe to call from
 /// any thread: the work hops to the main thread.
@@ -31,6 +49,7 @@ fn open_on_main(app: &AppHandle, route: &str) {
             let handle = app.clone();
             win.on_window_event(move |ev| {
                 if matches!(ev, WindowEvent::Destroyed) {
+                    *LAST_DESTROYED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
                     set_policy(&handle, false);
                 }
             });
@@ -67,5 +86,28 @@ fn set_policy(_app: &AppHandle, _regular: bool) {}
 pub fn close_dashboard(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(LABEL) {
         let _ = win.destroy();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn exit_right_after_destroy_is_a_dashboard_close() {
+        let t = Instant::now();
+        assert!(is_recent(Some(t), t + Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn exit_long_after_destroy_is_a_real_quit() {
+        let t = Instant::now();
+        assert!(!is_recent(Some(t), t + CLOSE_WINDOW + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn exit_with_no_destroy_is_a_real_quit() {
+        assert!(!is_recent(None, Instant::now()));
     }
 }
