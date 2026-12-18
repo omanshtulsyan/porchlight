@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Porchlight – See who's around</title>
+<meta name="description" content="A tiny menu-bar app that shows your friends' status and the app they're in. Nothing else. Free and open source for macOS and Windows.">
+<meta name="theme-color" content="#0b0f1a">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#0b0f1a;--bg2:#111829;--line:#1f2a42;--text:#e8e6df;--mute:#9aa3b5;--amber:#ffb347;--glow:#ffd27a;--green:#6fcf8e;--grey:#5b6578}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body::before{content:"";position:absolute;inset:0 0 auto 0;height:900px;pointer-events:none;background:radial-gradient(560px 460px at 22% 120px,rgba(255,179,71,.20),transparent 70%),radial-gradient(900px 600px at 22% 120px,rgba(255,210,122,.07),transparent 75%);animation:flicker 7s ease-in-out infinite}
+@keyframes flicker{0%,100%{opacity:1}50%{opacity:.8}}
+a{color:var(--glow);text-underline-offset:3px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--glow);outline-offset:3px;border-radius:4px}
+.wrap{position:relative;max-width:1040px;margin:0 auto;padding:0 24px}
+header.top{padding:28px 0 0;display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.01em}
+.lamp{width:12px;height:12px;border-radius:50%;background:var(--glow);box-shadow:0 0 14px 4px rgba(255,179,71,.65)}
+.hero{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;padding:88px 0 112px}
+h1{font:600 clamp(40px,6.4vw,68px)/1.04 ui-serif,"Iowan Old Style",Georgia,serif;letter-spacing:-.02em;margin:0 0 20px}
+.sub{font-size:19px;color:var(--mute);max-width:30em;margin:0 0 32px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn{display:inline-flex;flex-direction:column;padding:12px 22px;border-radius:12px;background:var(--amber);color:#1a1205;text-decoration:none;font-weight:650;line-height:1.3;box-shadow:0 0 36px rgba(255,179,71,.3);transition:box-shadow .2s,background .2s}
+.btn:hover{background:var(--glow);box-shadow:0 0 48px rgba(255,179,71,.5)}
+.btn small{font-weight:500;opacity:.7;font-size:13px}
+.btn.alt{background:transparent;color:var(--text);border:1px solid var(--line);box-shadow:none}
+.btn.alt:hover{border-color:var(--amber);background:rgba(255,179,71,.06)}
+.other{margin:14px 0 0;font-size:15px;color:var(--mute)}
+.fine{margin:22px 0 0;color:var(--mute);font-size:14px}
+.menu{background:rgba(24,30,46,.92);border:1px solid #2a3652;border-radius:14px;padding:8px;width:100%;max-width:340px;justify-self:center;box-shadow:0 0 90px rgba(255,179,71,.18),0 24px 50px rgba(0,0,0,.5);font-size:15px;line-height:1.4}
+.menu .h{padding:8px 12px 10px;font-weight:600;border-bottom:1px solid var(--line);margin-bottom:6px}
+.menu .r{padding:7px 12px;border-radius:7px;display:flex;gap:10px;align-items:baseline}
+.menu .r:hover{background:rgba(255,179,71,.1)}
+.menu .r i{font-style:normal;width:1em;flex:none}
+.menu .r span{color:var(--mute)}
+.g{color:var(--green)}.a{color:var(--amber)}.d{color:var(--grey)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+section{padding:72px 0;border-top:1px solid var(--line)}
+h2{font:600 clamp(28px,4vw,38px)/1.15 ui-serif,"Iowan Old Style",Georgia,serif;letter-spacing:-.01em;margin:0 0 32px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:48px}
+h3{font-size:18px;margin:0 0 12px;color:var(--glow)}
+ul{padding:0;margin:0;list-style:none}
+li{padding:7px 0 7px 22px;position:relative;color:#cfd3dc}
+li::before{content:"";position:absolute;left:2px;top:17px;width:7px;height:7px;border-radius:50%;background:var(--amber)}
+.nope li::before{background:transparent;border:1.5px solid var(--grey)}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;counter-reset:s;list-style:none}
+.steps li{padding:0;counter-increment:s}
+.steps li::before{content:counter(s);position:static;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1px solid var(--amber);background:none;color:var(--glow);margin-bottom:14px;font-weight:600}
+.steps b{display:block;font-size:19px;margin-bottom:4px;color:var(--text)}
+.os{display:grid;grid-template-columns:1fr 1fr;gap:48px}
+.os p,.os li{color:#cfd3dc}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:2px 7px;word-break:break-word}
+pre{margin:16px 0;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px 18px;overflow-x:auto}
+pre code{background:none;border:0;padding:0}
+.why{color:var(--mute);margin-top:28px}
+footer{border-top:1px solid var(--line);padding:36px 0 56px;color:var(--mute);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:space-between}
+[hidden]{display:none!important}
+@media(max-width:860px){.hero{grid-template-columns:1fr;gap:48px;padding:56px 0 80px}.cols,.os,.steps{grid-template-columns:1fr;gap:36px}section{padding:56px 0}}
+@media(max-width:400px){.wrap{padding:0 18px}.btn{width:100%}}
+@media(prefers-reduced-motion:reduce){body::before{animation:none}html{scroll-behavior:auto}.btn{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top"><span class="lamp" aria-hidden="true"></span>Porchlight</header>
+
+<div class="hero">
+<div>
+<h1>See who's around.</h1>
+<p class="sub">A tiny menu-bar app that shows your friends' status and the app they're in. Nothing else.</p>
+<div class="btns">
+<a class="btn" id="dl-mac" href="/download/Porchlight-mac.dmg" download>Download for Mac<small>9.5 MB · .dmg</small></a>
+<a class="btn" id="dl-win" href="/download/Porchlight-windows-setup.exe" download>Download for Windows (beta)<small>3.4 MB · .exe</small></a>
+</div>
+<p class="other" id="other" hidden></p>
+<p class="fine">Free and open source · macOS 11+ (Apple Silicon &amp; Intel) · Windows 10/11 (beta)</p>
+</div>
+<div class="menu" role="img" aria-label="Mock of the Porchlight menu-bar dropdown showing three friends online">
+<div class="h">3 friends online</div>
+<div class="r"><i class="g">●</i>Rahul <span>— VS Code</span></div>
+<div class="r"><i class="g">●</i>Aisha <span>— Figma</span></div>
+<div class="r"><i class="a">◐</i>Dev <span>— idle 12 min</span></div>
+<div class="r"><i class="d">○</i>Sam <span>— last seen 2h ago</span></div>
+<hr>
+<div class="r">Open dashboard…</div>
+<div class="r">Invisible</div>
+<div class="r">Quit</div>
+</div>
+</div>
+
+<section>
+<h2>What friends see, and what they never do</h2>
+<div class="cols">
+<div><h3>What friends see</h3><ul>
+<li>Whether you're online, idle or offline</li>
+<li>The app you have in front</li>
+<li>How long you've been idle</li>
+<li>Only as much as you allow: Full, Status only or Hidden, per friend</li>
+</ul></div>
+<div class="nope"><h3>What they never see</h3><ul>
+<li>Window titles</li>
+<li>Keystrokes</li>
+<li>Your screen</li>
+<li>History: nothing is stored about what you did</li>
+<li>Your password: it's hashed on your device first</li>
+</ul></div>
+</div>
+<p class="why">No Screen Recording or Accessibility permissions. An Invisible switch and a hidden-apps list are always yours to use.</p>
+</section>
+
+<section>
+<h2>How it works</h2>
+<ol class="steps">
+<li><b>Install</b>It lives in your menu bar or tray and opens no window at startup.</li>
+<li><b>Pick a username</b>Choose a username and password. That's the whole sign-up.</li>
+<li><b>Add friends by username</b>When they add you back, you can see each other.</li>
+</ol>
+</section>
+
+<section>
+<h2>Installing an unsigned app</h2>
+<div class="os">
+<div id="mac"><h3>Mac</h3>
+<ol>
+<li>Open the .dmg and drag Porchlight to Applications.</li>
+<li>First open: System Settings → Privacy &amp; Security → Open Anyway.</li>
+<li>Or in Terminal:<pre><code>xattr -dr com.apple.quarantine /Applications/Porchlight.app</code></pre></li>
+</ol></div>
+<div id="windows"><h3>Windows (beta)</h3>
+<ol>
+<li>Run the setup. It needs no admin rights.</li>
+<li>If SmartScreen appears: More info → Run anyway.</li>
+</ol></div>
+</div>
+<p class="why">We don't pay for code-signing certificates yet.</p>
+</section>
+
+<section>
+<h2>Run your own server</h2>
+<p style="max-width:40em;color:#cfd3dc">A group of friends can host their own server on a free Cloudflare account. Deploy it once:</p>
+<pre><code>cd server &amp;&amp; npx wrangler deploy</code></pre>
+<p style="max-width:40em;color:#cfd3dc">Then choose "Use a custom server" in the app. Everyone in a group uses the same server.</p>
+</section>
+</div>
+
+<footer><div class="wrap"><span>© 2026 Porchlight</span><span>MIT licensed</span><span>No trackers on this page</span></div></footer>
+
+<script>
+(function(){
+var ua=navigator.userAgent,p=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||"";
+var os=/Win/i.test(p+ua)?"win":/Mac/i.test(p)&&!/iPhone|iPad/i.test(ua)?"mac":"";
+if(!os)return;
+var mac=document.getElementById("dl-mac"),win=document.getElementById("dl-win"),o=document.getElementById("other");
+var keep=os==="win"?win:mac,drop=os==="win"?mac:win;
+drop.hidden=true;
+o.hidden=false;
+o.innerHTML="Looking for "+(os==="win"?"Mac":"Windows")+'? <a href="'+drop.getAttribute("href")+'" download>'+(os==="win"?"Download for Mac (9.5 MB)":"Download for Windows, beta (3.4 MB)")+"</a>";
+})();
+</script>
+</body>
+</html>
