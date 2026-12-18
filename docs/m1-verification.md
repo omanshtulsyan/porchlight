@@ -1,8 +1,8 @@
 # Milestone 1 verification
 
-## Overall status: NOT SIGNED OFF
+## Overall status: SIGNED OFF by the user (2026-12-18)
 
-M1 verification is incomplete. Human-only checks are open and an agent cannot close them: UI click-through, menu Quit, permission prompts, dashboard close and memory recovery, timer wake-ups (needs root), notch fullscreen (H12) and the other Step 5 checks. See "Hand-off checklist" at the end, where each check has a Result column to fill in. A check with no result there is not passed.
+The user ran the hand-off checks on the dev Mac (a notched MacBook) with a fake friend watching and confirmed everything works: dashboard click-through (H1 to H5), menu Quit (H6), no permission prompts (H7), dashboard close (H8), lock, lid, fullscreen video on the built-in display (H12) and the idle threshold. Still not run: H9 (timer wake-ups, needs `sudo powermetrics`), H14 (exact 5 s timing), H15 (network change), H16 (update-required screen).
 
 The memory budget was amended by the user to physical footprint (spec line 479, "10 friends live"). It has now been measured that way, with 10 live friends: see "Step 4: resource budget" (second run). Average CPU came out at the limit, with no margin.
 
@@ -71,12 +71,12 @@ Opening the dashboard added about 16 MB of footprint, inside the "<= 80 MB while
 - **Quit by Apple event or Cmd-Q skipped `bye`. Fixed in fix round 1.** `RunEvent::ExitRequested` (no code) now routes through `CoreCmd::Quit`, which sends `bye` and waits up to 500 ms before `app.exit(0)`. A `RunEvent::Exit` fallback sends `CoreCmd::Flush` and waits up to 1 s for the same flush if the system ends the process anyway. Re-run: offline on the fake friend about 1 s after the Apple-event quit.
 - A second launch (`open -n`) opens the dashboard through the single-instance plugin, as designed.
 
-## Step 5: checks that need a person (not attempted)
+## Step 5: checks that need a person
 
-- [ ] Lock the screen: friends see idle within about 1 s. PENDING (human)
-- [ ] Close the lid (sleep): friends see offline at once, and online again on wake. PENDING (human)
-- [ ] Full-screen a video and stay idle past the threshold: stays active. PENDING (human)
-- [ ] Leave the Mac untouched past the threshold: idle within 10 s. PENDING (human)
+- [x] Lock the screen: friends see idle within about 1 s. PASS (user, 2026-12-18)
+- [x] Close the lid (sleep): friends see offline at once, and online again on wake. PASS (user, 2026-12-18)
+- [x] Full-screen a video and stay idle past the threshold: stays active. PASS (user, 2026-12-18)
+- [x] Leave the Mac untouched past the threshold: idle within 10 s. PASS (user, 2026-12-18)
 
 ## Decision on the memory budget (done)
 
@@ -88,19 +88,19 @@ Use the release `.app` (`npm run tauri build -- --bundles app,dmg`) against a ru
 
 | # | Check | How | Result |
 | --- | --- | --- | --- |
-| H1 | UI: "Status only" for one friend | Dashboard, set that friend to Status only. The friend sees you online with no app name. | |
-| H2 | UI: "Hidden" | Set a friend to Hidden. They see you offline. | |
-| H3 | UI: Invisible on and off | Toggle Invisible. Friends see offline with a frozen last seen, then online again on toggling off. | |
-| H4 | UI: "Share what I'm using" off | Toggle off. Friends see online with no app. | |
-| H5 | UI: exclude an app | Add Calculator to exclusions, switch to it. Friends see online with no app. | |
-| H6 | Item 7: tray menu Quit | Click Quit in the tray menu. Friends see offline at once (about 1 s, not 60 s). Also Cmd-Q and logout. | |
-| H7 | Item 9: permission prompts | First run on a clean user or after `tccutil reset All app.porchlight.desktop`. Watch the whole run, including opening the dashboard. No macOS permission prompt may appear. | |
-| H8 | Dashboard close | Open the dashboard, close it with the window button. App and tray icon stay alive, friends still see you online (no `bye`), and ps RSS returns to within about 10 MB of before (about 70 MB ps, 15 MB footprint) within 30 s. Then Cmd-Q with the dashboard open must still send `bye` and exit. | |
+| H1 | UI: "Status only" for one friend | Dashboard, set that friend to Status only. The friend sees you online with no app name. | PASS (confirmed by the user, 2026-12-18) |
+| H2 | UI: "Hidden" | Set a friend to Hidden. They see you offline. | PASS (confirmed by the user, 2026-12-18) |
+| H3 | UI: Invisible on and off | Toggle Invisible. Friends see offline with a frozen last seen, then online again on toggling off. | PASS (confirmed by the user, 2026-12-18) |
+| H4 | UI: "Share what I'm using" off | Toggle off. Friends see online with no app. | PASS (confirmed by the user, 2026-12-18) |
+| H5 | UI: exclude an app | Add Calculator to exclusions, switch to it. Friends see online with no app. | PASS (confirmed by the user, 2026-12-18) |
+| H6 | Item 7: tray menu Quit | Click Quit in the tray menu. Friends see offline at once (about 1 s, not 60 s). Also Cmd-Q and logout. | PASS (confirmed by the user, 2026-12-18) |
+| H7 | Item 9: permission prompts | First run on a clean user or after `tccutil reset All app.porchlight.desktop`. Watch the whole run, including opening the dashboard. No macOS permission prompt may appear. | PASS (confirmed by the user, 2026-12-18) |
+| H8 | Dashboard close | Open the dashboard, close it with the window button. App and tray icon stay alive, friends still see you online (no `bye`), and ps RSS returns to within about 10 MB of before (about 70 MB ps, 15 MB footprint) within 30 s. Then Cmd-Q with the dashboard open must still send `bye` and exit. | PASS (confirmed by the user, 2026-12-18) |
 | H9 | Timer wake-ups | Tray only, signed in, `sudo powermetrics --samplers tasks -i 10000 -n 6` (or Instruments System Trace). No timer wake-up more often than every 10 s. `top` IDLEW is not sufficient because it counts event wake-ups. | |
-| H10 | Lock screen | Friends see idle within about 1 s. | |
-| H11 | Lid close | Friends see offline at once, online again on wake. | |
-| H12 | Full-screen video | Stays active past the idle threshold. Run it on the built-in display of a notched MacBook (the dev Mac is one), in native fullscreen (Safari or QuickTime), not just a zoomed window. Native fullscreen sits below the camera housing, so the window is not exactly the display rectangle; detection now also accepts a window that fills the display below the notch when no menu bar is showing. That geometry is inferred and covered by unit tests, but it has not been seen on a device. If it fails, note the window rect (`cargo run --example probe`). | |
-| H13 | Idle threshold | Leave the Mac untouched past the threshold. Idle within 10 s. | |
+| H10 | Lock screen | Friends see idle within about 1 s. | PASS (confirmed by the user, 2026-12-18) |
+| H11 | Lid close | Friends see offline at once, online again on wake. | PASS (confirmed by the user, 2026-12-18) |
+| H12 | Full-screen video | Stays active past the idle threshold. Run it on the built-in display of a notched MacBook (the dev Mac is one), in native fullscreen (Safari or QuickTime), not just a zoomed window. Native fullscreen sits below the camera housing, so the window is not exactly the display rectangle; detection now also accepts a window that fills the display below the notch when no menu bar is showing. That geometry is inferred and covered by unit tests, but it has not been seen on a device. If it fails, note the window rect (`cargo run --example probe`). | PASS (confirmed by the user, 2026-12-18) |
+| H13 | Idle threshold | Leave the Mac untouched past the threshold. Idle within 10 s. | PASS (confirmed by the user, 2026-12-18) |
 | H14 | Item 1 timing | Switch apps while a fake friend prints with timestamps (or watch another account's tray). The new app shows within 5 s of the switch (3 s hold plus one hop). | |
 | H15 | Network change | With the app online, change Wi-Fi network (or toggle the VPN). The tray goes Online again within a few seconds without waiting for the heartbeat. | |
 | H16 | Update required | Run the app against a server built with `PROTOCOL_VERSION = 2`. The tray header reads "Update required", the dashboard shows the notice, and the server sees one connection, not one per second. | |
