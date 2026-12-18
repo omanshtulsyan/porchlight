@@ -31,6 +31,9 @@ pub enum CoreCmd {
     RefreshGraph,
     SetInvisible(bool),
     Quit,
+    /// The process is already exiting (Cmd-Q, Apple event, logout): send `bye`, wait
+    /// briefly for it to flush, then ack. Does not call `app.exit`.
+    Flush(std::sync::mpsc::Sender<()>),
 }
 
 pub struct CoreHandle {
@@ -291,14 +294,20 @@ impl Core {
                 }
             }
             CoreCmd::Quit => {
-                self.quit().await;
+                self.say_bye().await;
+                self.app.exit(0);
+                return true;
+            }
+            CoreCmd::Flush(ack) => {
+                self.say_bye().await;
+                let _ = ack.send(());
                 return true;
             }
         }
         false
     }
 
-    async fn quit(&mut self) {
+    async fn say_bye(&mut self) {
         self.ws_cmd(WsCmd::Bye);
         if let Some(rx) = self.ws_rx.as_mut() {
             let wait = async {
@@ -310,7 +319,6 @@ impl Core {
             };
             let _ = timeout(Duration::from_millis(QUIT_GRACE_MS), wait).await;
         }
-        self.app.exit(0);
     }
 
     fn on_internal(&mut self, i: Internal) {

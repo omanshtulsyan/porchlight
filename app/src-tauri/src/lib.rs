@@ -138,10 +138,23 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Porchlight");
 
-    app.run(|_app, event| {
-        // Keep running with no windows; only an explicit app.exit(code) quits.
-        if let RunEvent::ExitRequested { code: None, api, .. } = event {
+    app.run(|app, event| match event {
+        // Keep running with no windows. A user quit (Cmd-Q, Apple event, logout) arrives
+        // with no code: hold it and route it through the core so `bye` goes out first;
+        // the core then calls app.exit(0), which passes here.
+        RunEvent::ExitRequested { code: None, api, .. } => {
             api.prevent_exit();
+            let _ = app.state::<CoreHandle>().tx.send(CoreCmd::Quit);
         }
+        // Last chance if the system ends the process anyway: flush `bye` and wait for it.
+        RunEvent::Exit => {
+            if let Some(core) = app.try_state::<CoreHandle>() {
+                let (ack, done) = std::sync::mpsc::channel();
+                if core.tx.send(CoreCmd::Flush(ack)).is_ok() {
+                    let _ = done.recv_timeout(std::time::Duration::from_millis(1000));
+                }
+            }
+        }
+        _ => {}
     });
 }

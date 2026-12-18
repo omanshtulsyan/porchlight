@@ -23,7 +23,7 @@ Method note: this run had no screen access, so nothing was clicked. The release 
 | 4 | Invisible on: offline with frozen last seen; off: online | PASS, verified via API (`PUT /v1/settings {"invisible":…}`), UI click-through pending (controller). Both fakes printed `offline (last seen 15:10)`, and after switching off again `online · <app>`. |
 | 5 | "Share what I'm using" off: online with no app | PASS, verified via settings file (`"paused": true`) and restart, UI click-through pending (controller). fakea saw `online` with no app while Finder was in front. |
 | 6 | Excluding "Calculator", then switching to it: online with no app | PASS, verified via settings file (`"exclusions": ["Calculator"]`) and restart, UI click-through pending (controller). With Calculator in front fakea saw `online`; with Finder in front, `online · Finder`; back to Calculator, `online`. Frontmost app confirmed with System Events each time. |
-| 7 | Quit from the menu: offline at once | PENDING (controller). Needs a click on the tray menu. Side finding below: quitting by AppleScript (`quit` Apple event, the same path as Cmd-Q or logout) does **not** send `bye`. |
+| 7 | Quit from the menu: offline at once | PARTIAL. Quit by Apple event (same path as Cmd-Q and logout) re-run after the fix in fix round 1: fakea printed offline about 1 s after `tell application id "app.porchlight.desktop" to quit` (before the fix: only after the 60 s grace). The menu Quit click itself is PENDING (human); it uses the same `CoreCmd::Quit` path. |
 | 8 | `kill -9`: offline after about 60 s | PASS. Killed at 15:13:09, fakea printed offline at about 15:14:10 (~60 s). |
 | 9 | No macOS permission prompt at any point | PENDING (controller), cannot be observed without screen access. Static evidence: `Info.plist` has no `NS*UsageDescription` keys, only `LSUIElement`; code has no event taps, Accessibility or Input Monitoring calls. Fullscreen detection uses `CGWindowListCopyWindowInfo` for owner and bounds only, never window names (window names are what gate Screen Recording). |
 
@@ -52,7 +52,7 @@ Opening the dashboard added about 35 MB RSS and 16 MB footprint, inside the "≤
 
 ## Other findings
 
-- **Quit by Apple event or Cmd-Q skips `bye`.** `osascript -e 'tell application id "app.porchlight.desktop" to quit'` ended the process but fakea kept seeing the user online until the server's 60 s grace expired, so friends see a stale "online" for up to a minute on logout, shutdown or Cmd-Q. The menu Quit path sends `bye` (code in `core.rs`, not clicked here). Worth routing `RunEvent::ExitRequested` through the same shutdown.
+- **Quit by Apple event or Cmd-Q skipped `bye`. Fixed in fix round 1.** `RunEvent::ExitRequested` (no code) now routes through `CoreCmd::Quit`, which sends `bye` and waits up to 500 ms before `app.exit(0)`. A `RunEvent::Exit` fallback sends `CoreCmd::Flush` and waits up to 1 s for the same flush if the system ends the process anyway. Re-run: offline on the fake friend about 1 s after the Apple-event quit.
 - A second launch (`open -n`) opens the dashboard through the single-instance plugin, as designed.
 
 ## Step 5: checks that need a person (not attempted)
@@ -61,3 +61,15 @@ Opening the dashboard added about 35 MB RSS and 16 MB footprint, inside the "≤
 - [ ] Close the lid (sleep): friends see offline at once, and online again on wake. PENDING (human)
 - [ ] Full-screen a video and stay idle past the threshold: stays active. PENDING (human)
 - [ ] Leave the Mac untouched past the threshold: idle within 10 s. PENDING (human)
+
+## Open decisions and hand-offs (need the controller or user)
+
+These are not resolved by code and must not be treated as passed.
+
+1. **RSS budget decision (user).** Spec line 478 and the plan's Global Constraints say RSS <= 35 MB. Measured `ps` RSS is 68 to 75 MiB, footprint is 15 MB. Nothing was changed. The user decides one of: (a) amend the spec and plan to "physical footprint <= 35 MB" (current result passes at 15 MB), or (b) open a task to cut RSS. Until then this item is OPEN, not passed.
+2. **UI click-through (human).** Items 2 to 6 were verified through the REST API and `settings.json`, not through the dashboard UI. Click each once in the release `.app`: Status only, Hidden, Invisible, "Share what I'm using", exclude an app.
+3. **Menu Quit (human).** Click Quit in the tray menu and confirm friends see offline at once. Also confirm Cmd-Q and logout.
+4. **Item 9 (human).** Watch a first run for any macOS permission prompt.
+5. **Dashboard close and RSS recovery (human).** Open the dashboard, close it with the window button, confirm RSS returns to within about 10 MB of before (70 MB ps, 15 MB footprint).
+6. **Timer wake-ups (human, root).** Run `sudo powermetrics --samplers tasks -i 10000 -n 6` or Instruments (System Trace) on the tray-only app to separate timer wake-ups from event wake-ups.
+7. **Step 5 checks (human).** Lock screen, lid close, full-screen video, idle threshold, as listed above.
