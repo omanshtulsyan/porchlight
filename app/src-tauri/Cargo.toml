@@ -3,6 +3,7 @@ name = "porchlight"
 version = "0.1.0"
 description = "Porchlight: friends' computer presence in the menu bar"
 edition = "2021"
+default-run = "porchlight"
 license = "MIT"
 
 [lib]
