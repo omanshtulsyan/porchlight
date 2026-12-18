@@ -237,12 +237,17 @@ export class Store {
     );
   }
 
-  /** Returns whether a friendship existed. */
+  /** Returns whether a friendship existed. Visibility rows go too, so a re-added person gets the current default. */
   removeFriendship(x: string, y: string): boolean {
     const [a, b] = x < y ? [x, y] : [y, x];
-    return (
-      this.sql.exec("DELETE FROM friendships WHERE user_a = ? AND user_b = ?", a, b).rowsWritten > 0
+    const existed =
+      this.sql.exec("DELETE FROM friendships WHERE user_a = ? AND user_b = ?", a, b).rowsWritten > 0;
+    this.sql.exec(
+      "DELETE FROM visibility WHERE (owner_id = ?1 AND viewer_id = ?2) OR (owner_id = ?2 AND viewer_id = ?1)",
+      x,
+      y,
     );
+    return existed;
   }
 
   // ---- friend requests ---------------------------------------------------

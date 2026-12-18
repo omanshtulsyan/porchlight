@@ -135,7 +135,7 @@ export class Hub extends DurableObject<Env> {
    * has vanished never answers the close frame, so the socket may stay listed for a long
    * time; `clean` keeps it from counting, and the late close event is ignored.
    */
-  private retire(ws: WebSocket, att: Attachment, code: number, reason: string, now: number): void {
+  private retire(ws: WebSocket, att: Attachment, code: number, reason: string, now: number, leftCleanly = false): void {
     if (att.clean) return;
     att.clean = true;
     ws.serializeAttachment(att);
@@ -144,16 +144,16 @@ export class Hub extends DurableObject<Env> {
     } catch {
       // already closing
     }
-    this.connectionGone(ws, att, now, false);
+    this.connectionGone(ws, att, now, leftCleanly);
   }
 
-  /** Closes the sockets of revoked sessions (code 4001). */
-  closeSessions(tokenHashes: string[]): void {
+  /** Closes the sockets of revoked sessions (code 4001); `clean` for the user's own sign-out, which skips the grace period. */
+  closeSessions(tokenHashes: string[], clean = false): void {
     const revoked = new Set(tokenHashes);
     if (revoked.size === 0) return;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null;
-      if (att && revoked.has(att.tokenHash)) this.retire(ws, att, CLOSE_SESSION_REVOKED, "session revoked", this.now());
+      if (att && revoked.has(att.tokenHash)) this.retire(ws, att, CLOSE_SESSION_REVOKED, "session revoked", this.now(), clean);
     }
   }
 

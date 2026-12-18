@@ -206,6 +206,29 @@ describe("blocks", () => {
   });
 });
 
+describe("unfriending resets visibility", () => {
+  const rows = (a: SignedUp, b: SignedUp) =>
+    runInDurableObject(hub(), (h: Hub) =>
+      ((h.store as any).sql as SqlStorage)
+        .exec(
+          "SELECT COUNT(*) AS n FROM visibility WHERE owner_id IN (?, ?) AND viewer_id IN (?, ?)",
+          a.user.id, b.user.id, a.user.id, b.user.id,
+        )
+        .one().n,
+    );
+
+  it("deletes both rows, so a re-added friend gets the current default", async () => {
+    const [a, b] = [await signup(), await signup()];
+    await befriend(a, b);
+    expect(await rows(a, b)).toBe(2);
+    expect((await del(`/v1/friends/${b.user.id}`, undefined, a.token)).status).toBe(200);
+    expect(await rows(a, b)).toBe(0);
+    await put("/v1/settings", { defaultVisibility: "status" }, a.token);
+    await befriend(a, b);
+    expect((await graph(a)).visibility).toEqual({ [b.user.id]: "status" });
+  });
+});
+
 describe("visibility", () => {
   it("is set per friend and only for people the user can see", async () => {
     const [a, b, c] = [await signup(), await signup(), await signup()];
@@ -364,13 +387,13 @@ describe("default visibility", () => {
     });
   });
 
-  it("does not overwrite a level the owner already chose for that person", async () => {
+  it("a level chosen for a person does not survive unfriending", async () => {
     const [a, b] = [await signup(), await signup()];
     await befriend(a, b);
     await put(`/v1/visibility/${b.user.id}`, { level: "hidden" }, a.token);
     await del(`/v1/friends/${b.user.id}`, {}, a.token);
     await befriend(a, b);
-    expect((await graph(a)).visibility[b.user.id]).toBe("hidden");
+    expect((await graph(a)).visibility[b.user.id]).toBe("full"); // the current default
   });
 });
 

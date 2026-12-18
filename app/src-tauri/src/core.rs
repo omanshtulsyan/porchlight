@@ -22,6 +22,8 @@ use tokio::time::{interval_at, sleep, timeout, Instant};
 
 const RERENDER_SECS: u64 = 60;
 const QUIT_GRACE_MS: u64 = 500;
+/// The server keeps a dropped device online this long; a longer gap restarts the app timer.
+const GRACE_MS: u64 = 60_000;
 
 /// Sent by the tray, the dashboard commands and the app lifecycle.
 pub enum CoreCmd {
@@ -88,6 +90,8 @@ struct Core {
     offset_ms: i64,
     front_pid: i32,
     next_sample: u64,
+    /// When the connection last went down; cleared once it is back.
+    offline_since: Option<u64>,
 }
 
 pub fn start(
@@ -128,6 +132,7 @@ pub fn start(
         offset_ms: 0,
         front_pid: 0,
         next_sample: 0,
+        offline_since: None,
     };
     tauri::async_runtime::spawn(core.run(session, detect_rx, cmd_rx, internal_rx));
     handle
@@ -191,15 +196,27 @@ impl Core {
             }
             DetectEvent::ScreenLocked | DetectEvent::ScreenUnlocked => {
                 let locked = ev == DetectEvent::ScreenLocked;
+                if locked {
+                    self.machine.restart_app_timer(now_ms());
+                }
                 if let Some(out) = self.machine.screen_locked(locked, now_ms()) {
                     self.send_update(out);
                 }
                 self.tick();
             }
-            DetectEvent::WillSleep => self.ws_cmd(WsCmd::Bye),
+            DetectEvent::WillSleep => {
+                self.machine.restart_app_timer(now_ms());
+                self.ws_cmd(WsCmd::Bye);
+            }
             DetectEvent::DidWake | DetectEvent::NetworkChanged => {
                 debug_assert!(ev.wants_reconnect());
-                self.ws_cmd(WsCmd::ReconnectNow);
+                if ev == DetectEvent::DidWake {
+                    self.machine.restart_app_timer(now_ms());
+                    self.ws_cmd(WsCmd::ReconnectNow);
+                } else {
+                    // Ignored by the ws task while it sleeps after a bye.
+                    self.ws_cmd(WsCmd::NetworkChanged);
+                }
                 self.tick();
             }
         }
@@ -232,6 +249,9 @@ impl Core {
     fn on_ws(&mut self, ev: WsEvent) {
         match ev {
             WsEvent::Connected => {
+                if self.offline_since.take().is_some_and(|at| now_ms().saturating_sub(at) > GRACE_MS) {
+                    self.machine.restart_app_timer(now_ms());
+                }
                 let o = self.machine.current();
                 self.ws_cmd(WsCmd::Send(ClientMsg::Hello {
                     v: PROTOCOL_VERSION,
@@ -244,7 +264,10 @@ impl Core {
                 self.ui.connection = Connection::Online;
                 self.fetch_graph();
             }
-            WsEvent::Disconnected => self.ui.connection = Connection::Offline,
+            WsEvent::Disconnected => {
+                self.offline_since.get_or_insert_with(now_ms);
+                self.ui.connection = Connection::Offline;
+            }
             WsEvent::UpgradeRequired => self.ui.connection = Connection::UpdateRequired,
             WsEvent::AuthFailed => {
                 self.sign_out_locally();

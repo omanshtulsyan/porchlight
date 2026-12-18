@@ -93,6 +93,13 @@ impl PresenceMachine {
         Some(self.now_ms.saturating_sub(self.committed_at) / 1000)
     }
 
+    /// Restart the in-front timer from `now`: after sleep, bye, lock or a long offline gap
+    /// the app has not been watched, so a hello must not claim the earlier time.
+    pub fn restart_app_timer(&mut self, now_ms: u64) {
+        self.now_ms = self.now_ms.max(now_ms);
+        self.committed_at = now_ms;
+    }
+
     pub fn current(&self) -> Outgoing {
         Outgoing { state: self.state(), app: self.effective_app(), idle_seconds: self.idle_seconds() }
     }
@@ -234,6 +241,19 @@ mod tests {
         assert_eq!(m.app_seconds(), Some(0));
         m.set_config(cfg_excl(&["figma"]));
         assert_eq!(m.app_seconds(), None);
+    }
+
+    #[test]
+    fn restart_app_timer_drops_the_earlier_time() {
+        let mut m = PresenceMachine::new(cfg_default());
+        m.app_changed("VS Code".into(), 10_000);
+        m.tick(13_000, 0, false);
+        m.tick(86_413_000, 0, false); // a day later
+        assert_eq!(m.app_seconds(), Some(86_400));
+        m.restart_app_timer(86_413_000);
+        assert_eq!(m.app_seconds(), Some(0));
+        m.tick(86_433_000, 0, false);
+        assert_eq!(m.app_seconds(), Some(20));
     }
 
     #[test]

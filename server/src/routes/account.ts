@@ -98,7 +98,7 @@ export async function login(hub: Hub, req: Request): Promise<Response> {
 export async function logout(hub: Hub, req: Request): Promise<Response> {
   const { tokenHash } = await hub.authenticate(req);
   hub.store.deleteSession(tokenHash);
-  hub.closeSessions([tokenHash]);
+  hub.closeSessions([tokenHash], true); // the user left: no grace period
   return json({ ok: true });
 }
 

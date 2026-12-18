@@ -21,6 +21,9 @@ pub enum WsCmd {
     Bye,
     /// Connect now: skips any backoff sleep, or replaces a live connection.
     ReconnectNow,
+    /// The network path changed: like `ReconnectNow`, but ignored while idle after a `Bye`
+    /// (asleep), so only an explicit `ReconnectNow` (wake) ends that state.
+    NetworkChanged,
     Shutdown,
 }
 
@@ -170,7 +173,7 @@ async fn run(
                     tokio::select! {
                         _ = &mut wake => break,
                         cmd = cmds.recv() => match cmd {
-                            Some(WsCmd::ReconnectNow) => break,
+                            Some(WsCmd::ReconnectNow | WsCmd::NetworkChanged) => break,
                             Some(WsCmd::Bye) => { idle = true; break }
                             Some(WsCmd::Shutdown) | None => return,
                             Some(WsCmd::Send(_)) => {} // not connected: dropped; core resends hello on Connected
@@ -236,7 +239,7 @@ async fn session(
                     let _ = socket.close(None).await;
                     return Outcome::Bye;
                 }
-                Some(WsCmd::ReconnectNow) => {
+                Some(WsCmd::ReconnectNow | WsCmd::NetworkChanged) => {
                     let _ = socket.close(None).await;
                     return Outcome::Reconnect;
                 }
@@ -471,6 +474,25 @@ mod tests {
         }
         assert!(matches!(event(&mut ev).await, WsEvent::Disconnected));
         assert!(timeout(Duration::from_millis(1500), conns.recv()).await.is_err(), "reconnected without ReconnectNow");
+
+        cmd.send(WsCmd::ReconnectNow).unwrap();
+        assert!(timeout(Duration::from_secs(1), conns.recv()).await.expect("no reconnect").is_some());
+        cmd.send(WsCmd::Shutdown).unwrap();
+    }
+
+    #[tokio::test]
+    async fn network_change_after_bye_does_not_reconnect() {
+        let (url, mut conns) = mock(false).await;
+        let (cmd, mut ev) = spawn_session(url, "tok".into(), CFG);
+        let (mut ws, _) = conns.recv().await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::Connected));
+
+        cmd.send(WsCmd::Bye).unwrap();
+        assert_eq!(next_text(&mut ws).await, r#"{"t":"bye"}"#);
+        assert!(matches!(event(&mut ev).await, WsEvent::Disconnected));
+
+        cmd.send(WsCmd::NetworkChanged).unwrap();
+        assert!(timeout(Duration::from_millis(1500), conns.recv()).await.is_err(), "network change ended the sleep");
 
         cmd.send(WsCmd::ReconnectNow).unwrap();
         assert!(timeout(Duration::from_secs(1), conns.recv()).await.expect("no reconnect").is_some());

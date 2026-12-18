@@ -27,6 +27,18 @@ describe("revoked sessions lose their sockets", () => {
     expect(b.token).toBeTruthy();
   });
 
+  it("logout takes the user offline at once, without the grace period", async () => {
+    const { a, b } = await pair();
+    await setClock(T);
+    const B = await hello(b);
+    const A = await hello(a, { app: "VS Code" });
+    await B.next();
+    await setClock(T + 2_000);
+    await post("/v1/logout", {}, a.token);
+    expect(await A.closed).toBe(4001);
+    expect(await B.next()).toMatchObject({ t: "presence", p: { id: a.user.id, state: "offline", lastSeen: T + 2_000 } });
+  });
+
   it("a password change closes sockets whose session row is already gone", async () => {
     const { a, b } = await pair();
     const B = await hello(b);
