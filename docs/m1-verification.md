@@ -1,5 +1,14 @@
 # Milestone 1 verification
 
+## Overall status: NOT SIGNED OFF
+
+M1 verification is incomplete. Two things block sign-off and neither can be closed by an agent:
+
+1. **Resource budget fails as specified.** Max `ps` RSS is 74.9 MiB against the spec's RSS <= 35 MB. Only the user can amend the budget or ask for an RSS-reduction task. See "Decision needed: RSS budget".
+2. **Human-only checks are open.** UI click-through, menu Quit, permission prompts, dashboard close and RSS recovery, timer wake-ups (needs root) and the four Step 5 checks. See "Hand-off checklist" at the end, where each check has a Result column to fill in. A check with no result there is not passed.
+
+Passed so far: build, `.dmg` size, items 1 and 8, CPU average, and the REST/settings-driven versions of items 2 to 6 and the Apple-event quit.
+
 Run on the dev Mac (Apple Silicon, macOS 27), 2026-12-18. Release `.app` built with `npm run tauri build -- --bundles app,dmg`, run against `wrangler dev` on `http://127.0.0.1:8787`, with two fake friends (`fakea`, `fakeb`, `--script cycle --interval 20`).
 
 Method note: this run had no screen access, so nothing was clicked. The release build has no sign-in shortcut, so the test account (`plverify`) was created through the REST API and its token written to the app's `session.json`. Items 2 to 4 were driven through the server REST API with that token, exactly what the dashboard calls. Items 5 and 6 were driven by editing the app's `settings.json` and restarting the app. Apps were switched with `open -a`. Everything marked "UI click-through pending" still needs a person to click it once.
@@ -62,14 +71,35 @@ Opening the dashboard added about 35 MB RSS and 16 MB footprint, inside the "≤
 - [ ] Full-screen a video and stay idle past the threshold: stays active. PENDING (human)
 - [ ] Leave the Mac untouched past the threshold: idle within 10 s. PENDING (human)
 
-## Open decisions and hand-offs (need the controller or user)
+## Decision needed: RSS budget (user)
 
-These are not resolved by code and must not be treated as passed.
+Spec line 478 (`docs/superpowers/specs/2026-12-18-porchlight-design.md`) and the plan's Global Constraints say "RSS <= 35 MB". Measured: `ps` RSS 68 to 75 MiB, physical footprint 15 MB. Nothing in the spec or plan has been changed, because a binding budget is the user's call. Until the user decides, this item is OPEN and counts as failed.
 
-1. **RSS budget decision (user).** Spec line 478 and the plan's Global Constraints say RSS <= 35 MB. Measured `ps` RSS is 68 to 75 MiB, footprint is 15 MB. Nothing was changed. The user decides one of: (a) amend the spec and plan to "physical footprint <= 35 MB" (current result passes at 15 MB), or (b) open a task to cut RSS. Until then this item is OPEN, not passed.
-2. **UI click-through (human).** Items 2 to 6 were verified through the REST API and `settings.json`, not through the dashboard UI. Click each once in the release `.app`: Status only, Hidden, Invisible, "Share what I'm using", exclude an app.
-3. **Menu Quit (human).** Click Quit in the tray menu and confirm friends see offline at once. Also confirm Cmd-Q and logout.
-4. **Item 9 (human).** Watch a first run for any macOS permission prompt.
-5. **Dashboard close and RSS recovery (human).** Open the dashboard, close it with the window button, confirm the app and tray icon stay alive (no `bye` is sent, friends still see you online) and RSS returns to within about 10 MB of before (70 MB ps, 15 MB footprint). Closing the dashboard must not quit the app: it is routed past the quit path by `window::exit_caused_by_dashboard_close`. Not exercised live (the agent had no UI access); event order confirmed from the tauri-runtime-wry source (window listeners run before the last-window `ExitRequested`). Then Cmd-Q with the dashboard open must still send `bye` and exit.
-6. **Timer wake-ups (human, root).** Run `sudo powermetrics --samplers tasks -i 10000 -n 6` or Instruments (System Trace) on the tray-only app to separate timer wake-ups from event wake-ups.
-7. **Step 5 checks (human).** Lock screen, lid close, full-screen video, idle threshold, as listed above.
+Choose one:
+
+- (a) Amend to footprint. Proposed wording, not applied: "Tray only, signed in, 10 friends live: physical footprint (`footprint <pid>`) <= 35 MB, average CPU <= 0.1% over 10 min, no timer wake-ups more often than every 10 s." Apply the same change to the plan's Global Constraints and Task 15 step. The current result (15 MB) then passes. Rationale for the user to weigh: `ps` RSS counts shared AppKit/WebKit/dyld-cache pages the app has touched and cannot be reduced by app code much; footprint is the app's own dirty memory.
+- (b) Keep RSS <= 35 MB. Open a task to cut RSS. Expect this to be hard with a WebView-based tray app, since the shared framework pages dominate.
+
+Decision: ______ (a / b), by ______, date ______
+
+## Hand-off checklist (human; fill in Result)
+
+Use the release `.app` (`npm run tauri build -- --bundles app,dmg`) against a running server with at least one other account watching. Mark PASS or FAIL with a note.
+
+| # | Check | How | Result |
+| --- | --- | --- | --- |
+| H1 | UI: "Status only" for one friend | Dashboard, set that friend to Status only. The friend sees you online with no app name. | |
+| H2 | UI: "Hidden" | Set a friend to Hidden. They see you offline. | |
+| H3 | UI: Invisible on and off | Toggle Invisible. Friends see offline with a frozen last seen, then online again on toggling off. | |
+| H4 | UI: "Share what I'm using" off | Toggle off. Friends see online with no app. | |
+| H5 | UI: exclude an app | Add Calculator to exclusions, switch to it. Friends see online with no app. | |
+| H6 | Item 7: tray menu Quit | Click Quit in the tray menu. Friends see offline at once (about 1 s, not 60 s). Also Cmd-Q and logout. | |
+| H7 | Item 9: permission prompts | First run on a clean user or after `tccutil reset All app.porchlight.desktop`. Watch the whole run, including opening the dashboard. No macOS permission prompt may appear. | |
+| H8 | Dashboard close | Open the dashboard, close it with the window button. App and tray icon stay alive, friends still see you online (no `bye`), and ps RSS returns to within about 10 MB of before (about 70 MB ps, 15 MB footprint) within 30 s. Then Cmd-Q with the dashboard open must still send `bye` and exit. | |
+| H9 | Timer wake-ups | Tray only, signed in, `sudo powermetrics --samplers tasks -i 10000 -n 6` (or Instruments System Trace). No timer wake-up more often than every 10 s. `top` IDLEW is not sufficient because it counts event wake-ups. | |
+| H10 | Lock screen | Friends see idle within about 1 s. | |
+| H11 | Lid close | Friends see offline at once, online again on wake. | |
+| H12 | Full-screen video | Stays active past the idle threshold. | |
+| H13 | Idle threshold | Leave the Mac untouched past the threshold. Idle within 10 s. | |
+
+Background for H8: closing the dashboard must not quit the app. It is routed past the quit path by `window::exit_caused_by_dashboard_close`, and event order was confirmed from the tauri-runtime-wry source (window listeners run before the last-window `ExitRequested`). It has not been exercised live.
