@@ -22,6 +22,8 @@ pub struct Outgoing {
 pub struct PresenceMachine {
     cfg: MachineConfig,
     committed: Option<String>,
+    /// When `committed` became the committed app.
+    committed_at: u64,
     /// (name, changed_at_ms) of an app waiting out the hold.
     pending: Option<(String, u64)>,
     locked_at: Option<u64>,
@@ -41,6 +43,7 @@ impl PresenceMachine {
         let mut m = Self {
             cfg,
             committed: None,
+            committed_at: 0,
             pending: None,
             locked_at: None,
             os_idle: 0,
@@ -82,6 +85,12 @@ impl PresenceMachine {
             Some(at) => self.os_idle.max(self.now_ms.saturating_sub(at) / 1000),
             None => self.os_idle,
         }
+    }
+
+    /// How long the shown app has been in front, for a hello after a reconnect.
+    pub fn app_seconds(&self) -> Option<u64> {
+        self.effective_app()?;
+        Some(self.now_ms.saturating_sub(self.committed_at) / 1000)
     }
 
     pub fn current(&self) -> Outgoing {
@@ -134,6 +143,7 @@ impl PresenceMachine {
         if let Some((name, at)) = &self.pending {
             if now_ms >= at + APP_HOLD_MS {
                 self.committed = Some(name.clone());
+                self.committed_at = at + APP_HOLD_MS;
                 self.pending = None;
             }
         }
@@ -207,6 +217,23 @@ mod tests {
         m.app_changed("Z".into(), 200_000);
         assert_eq!(m.tick(203_000, 0, false), None);
         assert_eq!(m.committed_app(), Some("Z"));
+    }
+
+    #[test]
+    fn app_seconds_counts_from_the_commit() {
+        let mut m = PresenceMachine::new(cfg_default());
+        assert_eq!(m.app_seconds(), None);
+        m.app_changed("VS Code".into(), 10_000);
+        m.tick(13_000, 0, false); // committed at 13 s
+        assert_eq!(m.app_seconds(), Some(0));
+        m.tick(73_000, 0, false);
+        assert_eq!(m.app_seconds(), Some(60));
+        // a new app restarts the count; a hidden app reports none
+        m.app_changed("Figma".into(), 80_000);
+        m.tick(83_000, 0, false);
+        assert_eq!(m.app_seconds(), Some(0));
+        m.set_config(cfg_excl(&["figma"]));
+        assert_eq!(m.app_seconds(), None);
     }
 
     #[test]

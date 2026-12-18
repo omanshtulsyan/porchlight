@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import clientBye from "../../protocol/fixtures/client_bye.json";
 import clientHello from "../../protocol/fixtures/client_hello.json";
+import clientHelloTimer from "../../protocol/fixtures/client_hello_timer.json";
 import clientUpdate from "../../protocol/fixtures/client_update.json";
 import serverPresence from "../../protocol/fixtures/server_presence.json";
 import serverSnapshot from "../../protocol/fixtures/server_snapshot.json";
@@ -138,7 +139,7 @@ describe("redact", () => {
 
 describe("fixtures", () => {
   it("every client fixture parses", () => {
-    for (const f of [clientHello, clientUpdate, clientBye]) {
+    for (const f of [clientHello, clientHelloTimer, clientUpdate, clientBye]) {
       expect(parseClientMsg(JSON.stringify(f))).toEqual(f);
     }
   });

@@ -31,6 +31,9 @@ pub enum WsEvent {
     Disconnected,
     /// The server answered the upgrade with 401; the session has stopped for good.
     AuthFailed,
+    /// The server speaks a newer protocol (error `upgrade_required`, close code 4000);
+    /// the session has stopped for good, since retrying cannot help.
+    UpgradeRequired,
     Server(ServerMsg),
 }
 
@@ -104,7 +107,11 @@ enum Outcome {
     Reconnect,
     Bye,
     Shutdown,
+    UpgradeRequired,
 }
+
+/// The close code the server uses with `upgrade_required`.
+const CLOSE_UPGRADE_REQUIRED: u16 = 4000;
 
 async fn run(
     url: String,
@@ -140,6 +147,10 @@ async fn run(
         };
         match outcome {
             Outcome::Shutdown => return,
+            Outcome::UpgradeRequired => {
+                let _ = events.send(WsEvent::UpgradeRequired);
+                return;
+            }
             Outcome::Bye => {
                 let _ = events.send(WsEvent::Disconnected);
                 idle = true;
@@ -197,10 +208,19 @@ async fn session(
                     if text.as_str() == "pong" {
                         pong_deadline = None;
                     } else if let Ok(server_msg) = serde_json::from_str::<ServerMsg>(text.as_str()) {
+                        if matches!(&server_msg, ServerMsg::Error { code } if code == "upgrade_required") {
+                            return Outcome::UpgradeRequired;
+                        }
                         let _ = events.send(WsEvent::Server(server_msg));
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return Outcome::Dropped,
+                Some(Ok(Message::Close(frame))) => {
+                    return match frame {
+                        Some(f) if u16::from(f.code) == CLOSE_UPGRADE_REQUIRED => Outcome::UpgradeRequired,
+                        _ => Outcome::Dropped,
+                    };
+                }
+                Some(Err(_)) | None => return Outcome::Dropped,
                 Some(Ok(_)) => {} // binary / ws-level ping handled by tungstenite
             },
             cmd = cmds.recv() => match cmd {
@@ -238,6 +258,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
     use tokio_tungstenite::tungstenite::http::StatusCode;
     use tokio_tungstenite::WebSocketStream;
 
@@ -317,6 +338,7 @@ mod tests {
             state: DeviceState::Active,
             app: Some("VS Code".into()),
             idle_seconds: 2,
+            app_seconds: None,
         }))
         .unwrap();
         let hello: serde_json::Value = serde_json::from_str(&next_text(&mut ws).await).unwrap();
@@ -387,6 +409,48 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(accepts.load(Ordering::SeqCst), 1, "client retried after a 401");
         drop(cmd);
+    }
+
+    #[tokio::test]
+    async fn upgrade_required_error_stops_for_good() {
+        let (url, mut conns, accepts) = mock_counting(false).await;
+        let (cmd, mut ev) = spawn_session(url, "tok".into(), CFG);
+        let (mut ws, _) = conns.recv().await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::Connected));
+        ws.send(Message::text(r#"{"t":"error","code":"upgrade_required"}"#)).await.unwrap();
+        ws.send(Message::Close(Some(CloseFrame { code: CloseCode::Library(4000), reason: "upgrade required".into() })))
+            .await
+            .unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::UpgradeRequired));
+        // The task has ended and nobody reconnects (a reconnect would come within ~1 s).
+        assert!(timeout(Duration::from_millis(1500), ev.recv()).await.expect("event channel still open").is_none());
+        assert_eq!(accepts.load(Ordering::SeqCst), 1, "client reconnected after upgrade_required");
+        drop(cmd);
+    }
+
+    #[tokio::test]
+    async fn close_code_4000_alone_is_terminal() {
+        let (url, mut conns, accepts) = mock_counting(false).await;
+        let (cmd, mut ev) = spawn_session(url, "tok".into(), CFG);
+        let (mut ws, _) = conns.recv().await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::Connected));
+        ws.send(Message::Close(Some(CloseFrame { code: CloseCode::Library(4000), reason: "".into() }))).await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::UpgradeRequired));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+        drop(cmd);
+    }
+
+    #[tokio::test]
+    async fn other_close_codes_still_reconnect() {
+        let (url, mut conns) = mock(false).await;
+        let (cmd, mut ev) = spawn_session(url, "tok".into(), CFG);
+        let (mut ws, _) = conns.recv().await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::Connected));
+        ws.send(Message::Close(Some(CloseFrame { code: CloseCode::Library(4002), reason: "stale".into() }))).await.unwrap();
+        assert!(matches!(event(&mut ev).await, WsEvent::Disconnected));
+        assert!(timeout(Duration::from_secs(2), conns.recv()).await.expect("no reconnect").is_some());
+        cmd.send(WsCmd::Shutdown).unwrap();
     }
 
     #[tokio::test]

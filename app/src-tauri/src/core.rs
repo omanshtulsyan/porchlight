@@ -197,7 +197,8 @@ impl Core {
                 self.tick();
             }
             DetectEvent::WillSleep => self.ws_cmd(WsCmd::Bye),
-            DetectEvent::DidWake => {
+            DetectEvent::DidWake | DetectEvent::NetworkChanged => {
+                debug_assert!(ev.wants_reconnect());
                 self.ws_cmd(WsCmd::ReconnectNow);
                 self.tick();
             }
@@ -238,11 +239,13 @@ impl Core {
                     state: o.state,
                     app: o.app,
                     idle_seconds: o.idle_seconds,
+                    app_seconds: self.machine.app_seconds(),
                 }));
                 self.ui.connection = Connection::Online;
                 self.fetch_graph();
             }
             WsEvent::Disconnected => self.ui.connection = Connection::Offline,
+            WsEvent::UpgradeRequired => self.ui.connection = Connection::UpdateRequired,
             WsEvent::AuthFailed => {
                 self.sign_out_locally();
                 crate::window::open_dashboard(&self.app, "#/welcome");
@@ -312,7 +315,7 @@ impl Core {
         if let Some(rx) = self.ws_rx.as_mut() {
             let wait = async {
                 while let Some(ev) = rx.recv().await {
-                    if matches!(ev, WsEvent::Disconnected | WsEvent::AuthFailed) {
+                    if matches!(ev, WsEvent::Disconnected | WsEvent::AuthFailed | WsEvent::UpgradeRequired) {
                         break;
                     }
                 }

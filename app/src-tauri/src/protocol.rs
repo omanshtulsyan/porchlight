@@ -39,6 +39,9 @@ pub enum ClientMsg {
         state: DeviceState,
         app: Option<String>,
         idle_seconds: u64,
+        /// How long the app has been in front, so a reconnect does not restart its timer.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        app_seconds: Option<u64>,
     },
     Update {
         state: DeviceState,
@@ -132,6 +135,11 @@ mod tests {
     }
 
     #[test]
+    fn client_hello_with_app_timer() {
+        roundtrip::<ClientMsg>(fixture!("client_hello_timer"));
+    }
+
+    #[test]
     fn client_update() {
         roundtrip::<ClientMsg>(fixture!("client_update"));
     }
@@ -169,7 +177,8 @@ mod tests {
     #[test]
     fn fixtures_map_to_expected_variants() {
         match serde_json::from_str::<ClientMsg>(fixture!("client_hello")).unwrap() {
-            ClientMsg::Hello { v, state, app, idle_seconds, .. } => {
+            ClientMsg::Hello { v, state, app, idle_seconds, app_seconds, .. } => {
+                assert_eq!(app_seconds, None);
                 assert_eq!((v, state, app.as_deref(), idle_seconds), (1, DeviceState::Active, Some("VS Code"), 2));
             }
             other => panic!("wrong variant: {other:?}"),

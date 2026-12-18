@@ -14,6 +14,8 @@ pub enum Connection {
     Connecting,
     Online,
     Offline,
+    /// The server speaks a newer protocol; this build can no longer connect.
+    UpdateRequired,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -40,6 +42,8 @@ pub struct PersonUi {
 pub struct UiState {
     pub signed_in: bool,
     pub server: String,
+    /// The build's official server, always, so the UI can offer it after a custom one was used.
+    pub official_server: String,
     pub me: Option<User>,
     pub connection: Connection,
     pub own: OwnUi,
@@ -56,6 +60,7 @@ impl UiState {
         UiState {
             signed_in: false,
             server,
+            official_server: crate::constants::DEFAULT_SERVER.to_string(),
             me: None,
             connection: Connection::SignedOut,
             own: OwnUi { state: DeviceState::Active, app: None, paused: false, invisible: false },
@@ -128,6 +133,7 @@ pub fn header(s: &UiState) -> String {
         Connection::SignedOut => return "Not signed in".to_string(),
         Connection::Connecting => return "You — Connecting…".to_string(),
         Connection::Offline => return "You — Offline".to_string(),
+        Connection::UpdateRequired => return "Update required".to_string(),
         Connection::Online => {}
     }
     if s.own.invisible {
@@ -346,6 +352,8 @@ mod tests {
         assert_eq!(header(&connecting), "You — Connecting…");
         let offline = UiState { connection: Connection::Offline, ..base() };
         assert_eq!(header(&offline), "You — Offline");
+        let stale = UiState { connection: Connection::UpdateRequired, ..base() };
+        assert_eq!(header(&stale), "Update required");
     }
 
     #[test]

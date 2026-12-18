@@ -131,23 +131,14 @@ impl Api {
         Ok(self.graph().await?.me)
     }
 
-    /// `POST /recover` answers `{token, recoveryCode}` without a user, so the user is
-    /// fetched with the fresh token to fill `AuthResp`.
+    /// `POST /recover` answers `{token, recoveryCode, user}` in one go, so the new recovery
+    /// code can never be lost to a failed follow-up request.
     pub async fn recover(&self, username: &str, code: &str, new_hash: &str) -> Result<AuthResp, ApiError> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Raw {
-            token: String,
-            recovery_code: String,
-        }
-        let raw: Raw = self
-            .post(
-                "/recover",
-                json!({ "username": username, "recoveryCode": code, "newPasswordHash": new_hash }),
-            )
-            .await?;
-        let user = Api::new(&self.base, Some(raw.token.clone())).me().await?;
-        Ok(AuthResp { token: raw.token, user, recovery_code: Some(raw.recovery_code) })
+        self.post(
+            "/recover",
+            json!({ "username": username, "recoveryCode": code, "newPasswordHash": new_hash }),
+        )
+        .await
     }
 
     /// Returns the new session token (all other sessions are revoked server-side).
@@ -301,6 +292,18 @@ mod decode {
     #[tokio::test]
     async fn unit_endpoints_accept_an_empty_body() {
         Api::new(&serve("").await, Some("t".into())).logout().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recover_needs_one_request_and_keeps_the_new_code() {
+        // The server answers every request with this body; a second call (the old GET /graph)
+        // would fail to parse it, losing the recovery code.
+        let body: &'static str =
+            Box::leak(format!(r#"{{"token":"tok","recoveryCode":"AAAAA-BBBBB-CCCCC-DDDDD","user":{USER}}}"#).into_boxed_str());
+        let resp = Api::new(&serve(body).await, None).recover("rahul", "old", "hash").await.unwrap();
+        assert_eq!(resp.token, "tok");
+        assert_eq!(resp.recovery_code.as_deref(), Some("AAAAA-BBBBB-CCCCC-DDDDD"));
+        assert_eq!(resp.user.username, "rahul");
     }
 
     #[tokio::test]
