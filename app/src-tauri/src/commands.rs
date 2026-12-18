@@ -307,10 +307,13 @@ pub async fn set_visibility(app: AppHandle, user_id: String, level: Visibility) 
 
 // ---- server-side settings --------------------------------------------------------
 
-/// Goes through the core, which updates its own state from the server's answer.
+/// Invisible is a privacy control, so failures (signed out, network, server) reach the UI.
+/// The refresh pulls the new flag into the core's state. The tray toggle uses `CoreCmd::SetInvisible`.
 #[tauri::command]
-pub fn set_invisible(app: AppHandle, on: bool) {
-    send(&app, CoreCmd::SetInvisible(on));
+pub async fn set_invisible(app: AppHandle, on: bool) -> CmdResult<()> {
+    authed_api(&current_session(&app)?).update_settings(json!({ "invisible": on })).await?;
+    refresh(&app);
+    Ok(())
 }
 
 #[tauri::command]
