@@ -211,4 +211,8 @@ describe("cleanApp unicode safety", () => {
   it("cleanName also drops lone surrogates", () => {
     expect(cleanName("Sam\ud83c")).toBe("Sam");
   });
+
+  it("cleanName drops invisible format characters", () => {
+    expect(cleanName("\u200eWhatsApp")).toBe("WhatsApp");
+  });
 });

@@ -52,9 +52,14 @@ impl Names {
     }
 }
 
-/// Strip control characters, trim, cut to 64 chars; empty -> `None`.
+/// Invisible format characters (bidi marks, zero-width, BOM) that some apps put in their names.
+fn is_invisible_format(c: char) -> bool {
+    matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+}
+
+/// Strip control and invisible format characters, trim, cut to 64 chars; empty -> `None`.
 pub fn clean(s: &str) -> Option<String> {
-    let stripped: String = s.chars().filter(|c| !c.is_control()).collect();
+    let stripped: String = s.chars().filter(|c| !c.is_control() && !is_invisible_format(*c)).collect();
     let cut: String = stripped.trim().chars().take(MAX_NAME_CHARS).collect();
     let cut = cut.trim().to_string();
     if cut.is_empty() {
@@ -143,5 +148,8 @@ mod tests {
         let long = "x".repeat(200);
         assert_eq!(n.display_name("", &long, &none()).unwrap().chars().count(), 64);
         assert_eq!(n.display_name("", "A\u{7}b\nc", &none()), Some("Abc".into()));
+        // WhatsApp's process name starts with U+200E LEFT-TO-RIGHT MARK
+        assert_eq!(n.display_name("", "\u{200e}WhatsApp", &none()), Some("WhatsApp".into()));
+        assert_eq!(n.display_name("", "\u{200b}\u{feff}", &none()), None);
     }
 }

@@ -59,7 +59,7 @@ export function normalizeUsername(s: unknown): string {
   return u;
 }
 
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 
 /** Drop control characters and unpaired surrogates (which JSON.stringify would emit as \udXXX escapes). */
 export function stripUnsafe(s: string): string {
