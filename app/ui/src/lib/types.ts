@@ -4,7 +4,7 @@
 export type Visibility = "full" | "status" | "hidden";
 export type ViewState = "online" | "idle" | "offline";
 export type DeviceState = "active" | "idle";
-export type Connection = "signedOut" | "connecting" | "online" | "offline";
+export type Connection = "signedOut" | "connecting" | "online" | "offline" | "updateRequired";
 
 export interface User {
   id: string;
@@ -47,6 +47,8 @@ export interface OwnUi {
 export interface UiState {
   signedIn: boolean;
   server: string;
+  /** The build's official server, whatever server was used last. */
+  officialServer: string;
   me: User | null;
   connection: Connection;
   own: OwnUi;

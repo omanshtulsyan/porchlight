@@ -83,6 +83,13 @@ small,
   color: var(--muted);
   font-size: 14px;
 }
+.banner {
+  padding: var(--s) calc(var(--s) * 1.5);
+  background: #fdf0d5;
+  color: #6b4a00;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
 .shell {
   display: flex;
   flex-direction: column;

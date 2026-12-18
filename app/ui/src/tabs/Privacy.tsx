@@ -64,7 +64,7 @@ export function Privacy({ state }: { state: UiState }) {
         <Toggle
           label="Share what I'm using"
           hint="Off pauses sharing your app and status."
-          checked={!settings.paused}
+          checked={!state.own.paused}
           onChange={(share) => update({ paused: !share })}
         />
       </Card>

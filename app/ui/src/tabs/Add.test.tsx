@@ -11,6 +11,7 @@ const mocked = vi.mocked(api);
 const state: UiState = {
   signedIn: true,
   server: "http://s",
+  officialServer: "http://s",
   me: { id: "me", username: "me", displayName: "Me" },
   connection: "online",
   own: { state: "active", app: null, paused: false, invisible: false },

@@ -49,7 +49,7 @@ export function App() {
     case "#/welcome":
       return <Welcome />;
     case "#/server":
-      return <Server defaultServer={state.server} onChosen={setServer} />;
+      return <Server officialServer={state.officialServer} lastServer={state.server} onChosen={setServer} />;
     case "#/auth":
       return <Auth server={chosenServer} onRecovery={showRecovery} />;
     case "#/recovery":
@@ -63,6 +63,11 @@ export function App() {
   const tab = TABS.find((t) => t.route === route) ?? TABS[0];
   return (
     <div className="shell">
+      {state.connection === "updateRequired" && (
+        <div className="banner" role="alert">
+          Update required: this version of Porchlight is too old for the server. Install the latest version to reconnect.
+        </div>
+      )}
       <nav className="tabbar" role="tablist">
         {TABS.map((t) => (
           <a

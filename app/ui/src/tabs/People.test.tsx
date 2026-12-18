@@ -21,6 +21,7 @@ function person(id: string, name: string, state: "online" | "idle" | "offline", 
 const state = (people: PersonUi[]): UiState => ({
   signedIn: true,
   server: "http://s",
+  officialServer: "http://s",
   me: { id: "me", username: "me", displayName: "Me" },
   connection: "online",
   own: { state: "active", app: null, paused: false, invisible: false },

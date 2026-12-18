@@ -8,11 +8,21 @@ function normalize(raw: string): string {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`;
 }
 
-export function Server({ defaultServer, onChosen }: { defaultServer: string; onChosen: (url: string) => void }) {
+export function Server({
+  officialServer,
+  lastServer,
+  onChosen,
+}: {
+  /** The build's official server: what "Official server" always means. */
+  officialServer: string;
+  /** The server used last, offered as the starting point for a custom one. */
+  lastServer: string;
+  onChosen: (url: string) => void;
+}) {
   const [custom, setCustom] = useState(false);
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(lastServer !== officialServer ? lastServer : "");
   const { busy, error, run } = useAction();
-  const target = custom ? normalize(url) : defaultServer;
+  const target = custom ? normalize(url) : officialServer;
   const ready = !custom || url.trim() !== "";
 
   const next = async () => {
@@ -33,7 +43,7 @@ export function Server({ defaultServer, onChosen }: { defaultServer: string; onC
         {!custom ? (
           <>
             <strong>Official server</strong>
-            <small>{defaultServer}</small>
+            <small>{officialServer}</small>
             <button className="link" onClick={() => setCustom(true)}>
               Use a custom server
             </button>

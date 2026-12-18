@@ -22,6 +22,7 @@ const settings: LocalSettings = {
 const state: UiState = {
   signedIn: true,
   server: "http://127.0.0.1:8787",
+  officialServer: "http://127.0.0.1:8787",
   me: { id: "u1", username: "me", displayName: "Me" },
   connection: "online",
   own: { state: "active", app: "Code", paused: false, invisible: false },
@@ -38,6 +39,16 @@ describe("Privacy", () => {
     vi.clearAllMocks();
     mocked.getLocalSettings.mockResolvedValue(settings);
     mocked.updateLocalSettings.mockImplementation(async (p) => ({ ...settings, ...p }));
+  });
+
+  it("shows the live sharing state, not the settings fetched on mount", async () => {
+    // paused from the tray: the state says paused while the settings fetched earlier say not
+    const paused: UiState = { ...state, own: { ...state.own, paused: true } };
+    const { rerender } = render(<Privacy state={paused} />);
+    const sw = await screen.findByRole("switch", { name: /Share what I'm using/ });
+    expect(sw).not.toBeChecked();
+    rerender(<Privacy state={state} />); // resumed from the tray
+    expect(screen.getByRole("switch", { name: /Share what I'm using/ })).toBeChecked();
   });
 
   it("adds an exclusion with the full new list", async () => {
