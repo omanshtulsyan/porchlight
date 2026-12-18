@@ -5,9 +5,23 @@ Porchlight is a small, open-source menu-bar app that shows which of your friends
 It is made of two parts:
 
 - **Server** (`server/`): a Cloudflare Worker and one SQLite-backed Durable Object that stores accounts and the friend graph and fans out live presence.
-- **App** (`app/`): a Tauri 2 desktop app for macOS (Windows and Linux come later). It lives in the menu bar, opens no window at startup, and shows a dashboard only when you ask for it.
+- **App** (`app/`): a Tauri 2 desktop app for macOS and Windows (beta); Linux comes later. It lives in the menu bar, opens no window at startup, and shows a dashboard only when you ask for it.
 
-Milestone 1 covers accounts, friends, live presence, the tray menu, a dashboard with onboarding and privacy controls, start at login, and a fake-friend tool for testing. Groups, invite links, the widget, auto-update and Windows/Linux builds are later milestones.
+Milestone 1 covers accounts, friends, live presence, the tray menu, a dashboard with onboarding and privacy controls, start at login, and a fake-friend tool for testing. Groups, invite links, the widget, auto-update and a Linux build are later milestones. A Windows build is available as a beta.
+
+## Download
+
+Landing page: https://porchlight-97z.pages.dev
+
+- macOS 11+ (Apple Silicon and Intel): [Porchlight-mac.dmg](https://porchlight-97z.pages.dev/download/Porchlight-mac.dmg) (9.5 MB)
+- Windows 10/11 (beta): [Porchlight-windows-setup.exe](https://porchlight-97z.pages.dev/download/Porchlight-windows-setup.exe) (3.4 MB)
+
+The builds are not code-signed yet, so your OS will warn you the first time:
+
+- **Mac:** open the .dmg, drag Porchlight to Applications, then on first open go to System Settings → Privacy & Security → Open Anyway. Or run `xattr -dr com.apple.quarantine /Applications/Porchlight.app`.
+- **Windows (beta):** run the setup (no admin rights needed). If SmartScreen appears, choose More info → Run anyway.
+
+The app uses the hosted server by default. You can run your own on a free Cloudflare account (`cd server && npx wrangler deploy`) and pick "Use a custom server" in the app; everyone in a group must use the same server.
 
 ## The privacy promise
 
@@ -49,6 +63,10 @@ In debug builds you can skip onboarding with `PORCHLIGHT_DEV_LOGIN=username:pass
 To point a build at a different default server, set `PORCHLIGHT_DEFAULT_SERVER` when building.
 
 Run the checks with `npm test` in `app/`, and `cargo test` in `app/src-tauri/`.
+
+### Landing page
+
+The landing page is a single static file in `site/public/`, hosted on Cloudflare Pages. `site/deploy.sh` copies the built installers from `dist-windows/` into `site/public/download/` (git-ignored) and runs `wrangler pages deploy`. Build the installers first; the script stops if either is missing.
 
 ### Fake friends
 
